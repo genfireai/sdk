@@ -302,6 +302,16 @@ export interface EstimateCostRequest {
   output_format?: 'png' | 'gif' | 'svg' | 'jpeg';
   /** GPT Image 2.6 GIF: frames asked (a GIF bills by the frames sent, at most 12). */
   frame_count?: number;
+  /** Edit sources, as the generation sends them — their presence (and on some models their number) moves the price. */
+  image_urls?: string[];
+  /** Kling Image 4.0 (`image.kling_image_v4`): a series bills its image count (see CreateImageGenerationRequest.series). */
+  series?: boolean;
+  /**
+   * Kling Image 4.0 elements (every element image is a billed input) or Kling
+   * 4.0 video elements — send exactly what the generation will send, or the
+   * quote is not spendable on it.
+   */
+  elements?: Array<{ frontal_image_url?: string; reference_image_urls?: string[]; video_url?: string; voice_id?: string }>;
   // 3D
   should_texture?: boolean;
   enable_pbr?: boolean;
@@ -554,9 +564,41 @@ export interface InfluencerMention {
 
 export interface CreateImageGenerationRequest extends TeamBillable, ProjectFileable, Quotable {
   prompt: string;
+  /**
+   * Image model alias (`listModels()`); omitted, the catalog default. E.g.
+   * `image.kling_image_v4` — Kling Image 4.0: up to 8K, a coherent `series`,
+   * and edits steered by `image_urls` + `elements`.
+   */
   model?: string;
+  /**
+   * `image.kling_image_v4` takes auto | 1:1 | 16:9 | 9:16 | 4:3 | 3:4 | 3:2 |
+   * 2:3 | 21:9 (default auto); any other ratio snaps to the nearest.
+   */
   aspect_ratio?: string;
+  /**
+   * Images to make: 1–4 on every model but `image.kling_image_v4`, which
+   * makes 1–9 independent images (more render 9) or, with `series: true`, a
+   * set of 2–10 (default 4; 1 renders 2). Each image is billed.
+   */
   count?: number;
+  /**
+   * `image.kling_image_v4` only: `true` makes ONE coherent set of related
+   * images, returned in order (storyboards, product sets, one character
+   * across scenes) — `count` is the set size. `false` / omitted makes
+   * independent images. Other models ignore it.
+   */
+  series?: boolean;
+  /**
+   * `image.kling_image_v4` only: up to 7 subjects (a character, a product)
+   * kept consistent — each a `frontal_image_url` plus 1–3
+   * `reference_image_urls` (other angles; a lone frontal is used as its own
+   * view, more than 3 keep the first 3). Cite them in the prompt as
+   * `@Element1`, `@Element2`, …. Elements alone (no `image_url`) still run
+   * the edit path. `image_urls` + `elements` are 10 at most (elements are
+   * kept first, extra images trimmed); every element image is billed as an
+   * input. Other image models ignore it.
+   */
+  elements?: Array<{ frontal_image_url: string; reference_image_urls?: string[] }>;
   /** Single source image to edit. Use `image_urls` for multi-image edits. */
   image_url?: string;
   /**
@@ -568,6 +610,9 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
    * `image.krea_3` reads up to 8 (the first is the source) and bills each one.
    * `image.minimax_h3_image` / `image.minimax_h3_image_highspeed` read up to
    * 16 (cited in the prompt as Image 1, Image 2, … in order) and bill each one.
+   * `image.kling_image_v4` reads up to 10 together with `elements` (cited as
+   * `@Image1`, `@Image2`, …); input images add to the price (quote it with
+   * `estimateCost`).
    * Routes through the model's edit variant.
    */
   image_urls?: string[];
@@ -595,8 +640,11 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
    * 1.5K and 3K are refused on every other model.
    * `image.minimax_h3_image` / `image.minimax_h3_image_highspeed` accept
    * 1K | 2K | 4K (default 2K); 1K and 2K cost the same, 4K costs more.
+   * `image.kling_image_v4` accepts 2K | 4K | 8K (default 2K; 1K renders 2K),
+   * priced per tier — quote it with `estimateCost`. 8K is Kling Image's
+   * alone (each model's set is `limits.resolutions` in `listModels()`).
    */
-  resolution?: '1K' | '1.5K' | '2K' | '3K' | '4K';
+  resolution?: '1K' | '1.5K' | '2K' | '3K' | '4K' | '8K';
   /**
    * Ideogram 4.5 edits only (`image.ideogram_v4_5` with `image_url` /
    * `image_urls`). `high` is Ideogram's Precise Edit: it changes only what the
@@ -855,7 +903,7 @@ export interface CreateGameGenerationRequest {
   prompt: string;
   /** Iterate on an existing game: its `game_id` from a prior generation. Re-generates in place at the same `play_url`. */
   game_id?: string;
-  /** Codegen model alias (e.g. `claude-opus-5-5`, `gpt-6-sol`). Defaults to `claude-fable-5-2`. */
+  /** Codegen model alias (e.g. `claude-opus-5-5`, `gpt-6.2-sol`). Defaults to `claude-fable-5-2`. */
   model?: string;
   /** Up to 16 asset URLs (images / GLB / audio) to wire into the game. */
   asset_urls?: string[];
@@ -1208,6 +1256,21 @@ export interface CreateSpeechRequest extends TeamBillable, ProjectFileable, Quot
    * two distinct voices.
    */
   style_instructions?: string;
+  /**
+   * Seed TTS 3.0 only (`speech.seed_tts_3`): delivery direction — tone,
+   * emotion, pace — kept out of the script. Not spoken, not billed, ≤1,000
+   * characters. On this model `voice_id` is an optional preset name (one of
+   * 520, e.g. `stokie_en`; any other id runs on the default preset), speed /
+   * volume / pitch / sample_rate apply, `output_format` is `mp3` or `opus`,
+   * and a `dialogue` is read as one script.
+   */
+  voice_instruction?: string;
+  /**
+   * Seed TTS 3.0 only (`speech.seed_tts_3`): the spoken language as a
+   * locale (`en-US`, `en-GB`, `es-MX`, `ja`…). Omit to auto-detect;
+   * `language_code` is read the same way.
+   */
+  language?: string;
 }
 
 export interface CreateMusicRequest extends TeamBillable, ProjectFileable, Quotable {
