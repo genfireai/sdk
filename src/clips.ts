@@ -141,7 +141,7 @@ export interface ClipOptions {
   prompt?: string;
   /** Spoken language code or 'auto'. */
   language?: string;
-  /** Only clip inside this window of the source. */
+  /** Only clip inside this window of the source (source-relative ms). For "process only part" of a video, use the top-level `range`. */
   range?: { start_ms: number; end_ms: number };
   /** Motion polish for every clip (a spec's own `polish` overrides it). */
   polish?: ClipPolish;
@@ -149,23 +149,44 @@ export interface ClipOptions {
   backdrop?: { broll_id: string; position?: ClipBrollPosition };
 }
 
+/**
+ * "Process only part": a window of the ORIGINAL video in ms. Leave `end_ms` out for
+ * "to the end". Only that part is ingested and billed, and the source's transcript,
+ * words and clip times count from `start_ms`. The API adapts odd windows (a short
+ * one is widened, a long one cut, one covering the whole video is the whole video).
+ */
+export interface ClipProcessRange {
+  start_ms?: number;
+  end_ms?: number | null;
+}
+
 export interface CreateClipProjectRequest extends ClipSourceInput {
   /** An ingested source (no second engine charge). */
   source_id?: string;
   brain?: ClipBrain;
   options?: ClipOptions;
+  /** Process (and bill) only this part of the video. With `source_id` it is the window inside that source to clip from. */
+  range?: ClipProcessRange;
   rights_confirmed?: boolean;
+  /** Bill a workspace (team) pool: the engine, the brain and this project's later finals. Needs teams:read and a spending role. */
+  team_id?: string;
 }
 
 export interface ClipIngestRequest extends ClipSourceInput {
   language?: string;
+  /** Ingest (and bill) only this part of the video. Another range of the same video is another source. */
+  range?: ClipProcessRange;
   rights_confirmed?: boolean;
+  /** Bill the engine charge to a workspace (team) pool. Needs teams:read and a spending role. */
+  team_id?: string;
 }
 
 export interface ClipQuoteRequest {
   source_id?: string;
   duration_ms?: number;
   brain?: ClipBrain;
+  /** Price only this part (the same range you will create with). An open end runs to the end of `duration_ms`. */
+  range?: ClipProcessRange;
 }
 
 export interface ClipQuote {
@@ -177,7 +198,8 @@ export interface ClipQuote {
   note?: string;
 }
 
-export type ClipSourceStatus = 'queued' | 'ingesting' | 'transcribing' | 'analyzing' | 'ready' | 'failed';
+/** 'removed': the video files are gone (deleted, or unused for 30 days); its projects keep their clips, drafts and finals. */
+export type ClipSourceStatus = 'queued' | 'ingesting' | 'transcribing' | 'analyzing' | 'ready' | 'failed' | 'removed';
 
 export interface ClipSource {
   id: string;
@@ -194,6 +216,13 @@ export interface ClipSource {
   engine_credits: number;
   error: string | null;
   created_at: string;
+  /** The part of the original video this source holds (null = all of it); its times count from `start_ms`. */
+  range?: { start_ms: number; end_ms: number } | null;
+  /** When the video files were removed (ISO), and why: 'user' (deleteSource) or 'idle' (unused for 30 days). */
+  removed_at?: string | null;
+  removed_reason?: 'user' | 'idle' | null;
+  /** When an unused video's files will be removed (ISO); any use moves it. null unless ready. */
+  keep_until?: string | null;
 }
 
 /** One page of the text view: `[HH:MM:SS.t A] words ‹w123›` per line, about 15 minutes of speech. */
@@ -523,6 +552,15 @@ export class ClipsResource {
 
   getSource(sourceId: string, options: ClipsRequestOptions = {}): Promise<ClipSource> {
     return this.request<ClipSource>('GET', `/clips/sources/${seg(sourceId)}`, { signal: options.signal, headers: options.headers });
+  }
+
+  /**
+   * Delete a source's video files (the video, its transcript and pack). Its
+   * projects keep their clips, drafts and finals; edits and new exports stop
+   * (409 `source_not_ready`). Idempotent; returns the source, status 'removed'.
+   */
+  deleteSource(sourceId: string, options: ClipsRequestOptions = {}): Promise<ClipSource> {
+    return this.request<ClipSource>('DELETE', `/clips/sources/${seg(sourceId)}`, { signal: options.signal, headers: options.headers });
   }
 
   /** One page of the transcript text view (1-based). A source that is not ready yet answers 409 `source_not_ready`. */
