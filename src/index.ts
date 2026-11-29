@@ -1,3 +1,5 @@
+import { ClipsResource } from './clips.js';
+
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 export type GenFireScope =
@@ -4118,6 +4120,8 @@ export interface AgentSessionList {
 
 export class GenFireClient {
   readonly baseUrl: string;
+  /** Genfire Clips: long video → ranked short clips (`/v1/clips`). See clips.ts. */
+  readonly clips: ClipsResource;
   private readonly token: string;
   private readonly fetchImpl: FetchLike;
   private readonly defaultHeaders: Record<string, string>;
@@ -4131,6 +4135,29 @@ export class GenFireClient {
     if (!this.token) {
       throw new Error('Provide `apiKey` or `accessToken` when creating GenFireClient.');
     }
+    this.clips = new ClipsResource(
+      (method, path, options) => this.request(method, path, options),
+      (path, options) => this.requestText(path, options)
+    );
+  }
+
+  /** GET a non-JSON body (a clip export: SRT, VTT, XML) with the same auth; errors parse like `request`. */
+  private async requestText(
+    path: string,
+    options: { query?: Record<string, string | number | undefined | null>; signal?: AbortSignal; headers?: Record<string, string> } = {}
+  ): Promise<{ body: string; contentType: string; fileName: string | null }> {
+    const url = joinUrl(this.baseUrl, `${path}${buildQuery(options.query || {})}`);
+    const response = await this.fetchImpl(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${this.token}`, Accept: '*/*', ...this.defaultHeaders, ...(options.headers || {}) },
+      signal: options.signal
+    });
+    if (!response.ok) return parseResponse(response);
+    const disposition = response.headers?.get?.('content-disposition') || '';
+    const named = disposition.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i) ?? disposition.match(/filename\s*=\s*"?([^";]+)"?/i);
+    let fileName: string | null = null;
+    if (named) { try { fileName = decodeURIComponent(named[1].trim().replace(/^"|"$/g, '')); } catch { fileName = named[1].trim(); } }
+    return { body: await response.text(), contentType: response.headers?.get?.('content-type') || '', fileName };
   }
 
   private async request<T>(
@@ -6018,3 +6045,4 @@ export interface ExportFormat {
 }
 
 export * from './webhooks.js';
+export * from './clips.js';
