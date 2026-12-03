@@ -605,9 +605,9 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
   image_url?: string;
   /**
    * Up to 14 source image URLs for a multi-image edit. Supported by
-   * image.gpt_image_2, Seedream, Qwen Image 2, the Nano Banana family and
-   * image.ideogram_v4_5 (the first is the source, up to 4 more are references;
-   * 3 with a mask); Grok uses at most the first 3. `image.ideogram_vector`
+   * image.gpt_image_2, Seedream, Qwen Image 2, the Nano Banana family,
+   * image.ideogram_v4_5 and image.ideogram_v4_6 (the first is the source, up
+   * to 4 more are references; 3 with a mask); Grok uses at most the first 3. `image.ideogram_vector`
    * reads up to 5 as references for a new SVG (the first is the primary).
    * `image.krea_3` reads up to 8 (the first is the source) and bills each one.
    * `image.minimax_h3_image` / `image.minimax_h3_image_highspeed` read up to
@@ -627,16 +627,21 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
    * `image.grok_imagine_2` accepts low | medium ONLY, priced as two separate
    * base rates. `image.ideogram_v4_5` and `image.ideogram_vector` accept
    * low | medium | high, each tier its own price (`image.ideogram_vector`'s
-   * high costs more with reference images). Unset generates (and bills)
-   * medium on all of them.
+   * high costs more with reference images). `image.ideogram_v4_6` accepts
+   * very_low | low | medium | high, each tier its own price; `very_low` is
+   * 4.6's alone (the cheapest drafts, rendered at 2K at most). Unset
+   * generates (and bills) medium on all of them.
    */
-  quality?: 'low' | 'medium' | 'high' | 'auto';
+  quality?: 'very_low' | 'low' | 'medium' | 'high' | 'auto';
   /**
    * Output resolution. `image.grok_imagine_pro` and `image.grok_imagine_2`
    * accept 1K | 2K on BOTH text-to-image and edit (4K is rejected).
    * image.nano_banana_2, image.nano_banana_2_1 and image.nano_banana_pro accept
    * 1K | 2K | 4K on both paths too. `image.ideogram_v4_5` accepts 1K | 2K,
-   * defaults to 2K, and charges the same for both. `image.krea_3` accepts
+   * defaults to 2K, and charges the same for both. `image.ideogram_v4_6`
+   * accepts 1K | 2K | 4K (default 2K; 1K and 2K cost the same, 4K costs
+   * more); 4K is text-to-image only — edits and `very_low` run at 2K.
+   * `image.krea_3` accepts
    * 1K | 2K, defaults to 1K, and 2K costs 4x. `image.seedream_v55` accepts
    * 1K | 1.5K | 2K | 3K (default 2K; 4K runs at 3K), priced per tier —
    * 1.5K and 3K are refused on every other model.
@@ -648,12 +653,14 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
    */
   resolution?: '1K' | '1.5K' | '2K' | '3K' | '4K' | '8K';
   /**
-   * Ideogram 4.5 edits only (`image.ideogram_v4_5` with `image_url` /
-   * `image_urls`). `high` is Ideogram's Precise Edit: it changes only what the
-   * prompt names and keeps every other pixel intact (the output keeps the
-   * source's size). `regular` (default) is a normal edit. Same price either
-   * way. Any other model returns 400 `edit_precision_unsupported`; a request
-   * without a source image returns 400 `edit_precision_requires_source_image`.
+   * Ideogram 4.5 / 4.6 edits only (`image.ideogram_v4_5` or
+   * `image.ideogram_v4_6` with `image_url` / `image_urls`). `high` is
+   * Ideogram's Precise Edit: it changes only what the prompt names and keeps
+   * every other pixel intact (4.5 keeps the source's size; 4.6 downscales a
+   * source above the 2K tier, ~4 MP). `regular` (default) is a normal edit.
+   * Same price either way. Any other model returns 400
+   * `edit_precision_unsupported`; a request without a source image returns
+   * 400 `edit_precision_requires_source_image`.
    */
   edit_precision?: 'regular' | 'high';
   /**
@@ -686,10 +693,12 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
    */
   markup_image_url?: string;
   /**
-   * Seedream 5.5 only (`image.seedream_v55`). `transparent` returns a PNG with
-   * an alpha channel (logos, stickers, cut-outs); `opaque` always fills the
+   * Seedream 5.5 (`image.seedream_v55`) and Ideogram 4.6
+   * (`image.ideogram_v4_6`) only. `transparent` returns a PNG with an alpha
+   * channel (logos, stickers, cut-outs); `opaque` always fills the
    * background; `auto` (default) lets the model decide. Same price; other
-   * models ignore it. The run output echoes it.
+   * models ignore it, and so does an Ideogram 4.6 Precise Edit
+   * (`edit_precision: 'high'`). The run output echoes it.
    */
   background?: 'auto' | 'transparent' | 'opaque';
   /**
@@ -1202,6 +1211,9 @@ export interface CreateSpeechRequest extends TeamBillable, ProjectFileable, Quot
    * Voice id. Required for ElevenLabs models (stock voice id or a cloned
    * `clone_<id>`). For `speech.seed_audio_1_0` it is OPTIONAL and takes a
    * Seed preset name (e.g. `vivi_mixed_en_zh_ja_es_id`) instead.
+   * `speech.seed_audio_1_5` has NO preset voices: it is ignored there (with a
+   * note in `output.notes`) — describe the voice in `text` or pass
+   * `audio_urls` reference clips.
    */
   voice_id?: string;
   /**
@@ -1236,19 +1248,25 @@ export interface CreateSpeechRequest extends TeamBillable, ProjectFileable, Quot
   stability?: number;
   /** ElevenLabs only — return per-word `words` (and `voice_segments` for dialogue) in the run output. */
   with_timestamps?: boolean;
-  /** For `speech.seed_audio_1_0`: one of `wav`, `mp3`, `pcm`, `ogg_opus`. */
+  /** For `speech.seed_audio_1_0` and `speech.seed_audio_1_5`: one of `wav`, `mp3`, `pcm`, `ogg_opus` (1.5 runs anything else as `mp3`). */
   output_format?: string;
-  /** Up to 3 reference audio URLs, referenced in `text` as @Audio1–@Audio3. Seed Audio 1.0 only; not with image_url. */
+  /**
+   * Reference audio URLs. `speech.seed_audio_1_0`: up to 3, referenced in
+   * `text` as @Audio1–@Audio3; not with image_url. `speech.seed_audio_1_5`:
+   * up to 6 clips (wav/mp3, 2–30 s each; extra ones are dropped with a note) —
+   * its voices come only from these, so say in `text` which speaker uses which,
+   * in input order. They win over `image_url` when both are sent.
+   */
   audio_urls?: string[];
-  /** Single reference image URL. Seed Audio 1.0 only; not with audio_urls. */
+  /** Single reference image URL. Seed Audio 1.0 (not with audio_urls) and 1.5 (ignored with a note when audio_urls are sent). */
   image_url?: string;
-  /** Output sample rate in Hz (8000/16000/24000/32000/44100/48000). Seed Audio 1.0 only. */
+  /** Output sample rate in Hz (8000/16000/24000/32000/44100/48000). Seed Audio 1.0 / 1.5 and Seed TTS 3.0. */
   sample_rate?: number;
-  /** Speaking rate. ElevenLabs 0.7–1.2 (clamped; sending speed without a model uses Flash automatically, an explicit v4 model ignores it); Seed Audio 1.0 0.5–2. */
+  /** Speaking rate. ElevenLabs 0.7–1.2 (clamped; sending speed without a model uses Flash automatically, an explicit v4 model ignores it); Seed Audio 1.0 / 1.5 0.5–2 (1.5 clamps). */
   speed?: number;
-  /** Volume 0.5–2. Seed Audio 1.0 only. */
+  /** Volume 0.5–2. Seed Audio 1.0 / 1.5 (1.5 clamps) and Seed TTS 3.0. */
   volume?: number;
-  /** Pitch shift in semitones, -12..12. Seed Audio 1.0 only. */
+  /** Pitch shift in semitones, -12..12. Seed Audio 1.0 / 1.5 (1.5 clamps) and Seed TTS 3.0. */
   pitch?: number;
   /**
    * Gemini TTS only (`speech.gemini_3_8_flash_tts`, `speech.gemini_3_8_flash_lite_tts`):
@@ -1433,14 +1451,54 @@ export interface MusicVocalTrainingRun extends Run {
 
 export type StemVariation = 'two_stems_v1' | 'six_stems_v1';
 
+/** The public alias of ByteDance Seed Audio 1.5, the one engine behind its four modes. */
+export const SEED_AUDIO_1_5_MODEL = 'speech.seed_audio_1_5';
+
 /** Not project-fileable (a split returns several files): `project_id` is a 400. */
 export interface CreateStemSeparationRequest extends TeamBillable, Quotable {
-  /** The song to split. */
+  /** The audio to split. With `speech.seed_audio_1_5`: WAV or MP3, 2–360 seconds. */
   audio_url: string;
-  /** `six_stems_v1` (default: vocals, drums, bass, guitar, piano, other) or `two_stems_v1` (vocals + instrumental). Same price per second. */
+  /** `six_stems_v1` (default: vocals, drums, bass, guitar, piano, other) or `two_stems_v1` (vocals + instrumental). Same price per second. Does not apply with `model: 'speech.seed_audio_1_5'`. */
   stem_variation?: StemVariation;
+  /**
+   * Omit for the default song splitter. `speech.seed_audio_1_5` runs Seed
+   * Audio 1.5 instead: the model decides the tracks itself (speakers, sound
+   * effects, background music, …) and every returned stem carries a `type`
+   * and a `description`. Billed per second of the source at its own rate —
+   * quote it with {@link GenFireClient.estimateStemSeparationCost} and the
+   * same `model`.
+   */
+  model?: string;
+  /** `speech.seed_audio_1_5` only — which tracks to split out and how to describe them, in plain words. */
+  prompt?: string;
   title?: string;
+  /** With `speech.seed_audio_1_5`: `mp3` (default), `wav`, `pcm` or `ogg_opus`. */
   output_format?: string;
+  /** `speech.seed_audio_1_5` only — output sample rate in Hz (8000/16000/24000/32000/44100/48000). */
+  sample_rate?: number;
+}
+
+/** One separated track on a stem-separation run's `output.stems`. */
+export interface SeparatedStem {
+  /** `vocals`, `drums`, … on the default splitter; the track's `type` on Seed Audio 1.5. */
+  name: string;
+  audio_url: string;
+  audio_id: string | null;
+  /** Seed Audio 1.5 only — what kind of track the model found. */
+  type?: string;
+  /** Seed Audio 1.5 only — the model's description of what is on the track. */
+  description?: string;
+}
+
+/** `output` of a completed stem-separation run. */
+export interface StemSeparationOutput {
+  stems: SeparatedStem[];
+  /** The split that ran: a {@link StemVariation}, or `seed_audio_1_5`. */
+  stem_variation: StemVariation | 'seed_audio_1_5' | (string & {});
+  /** The first stem again, so a player has one URL to show. */
+  audio_url: string | null;
+  /** What the API adapted (an unknown value replaced by a default, …). */
+  notes?: string[];
 }
 
 /** Price of a model-less audio operation (vocal training, stem separation). */
@@ -1453,6 +1511,128 @@ export interface EstimateStemSeparationRequest {
   /** Seconds of source audio. Or send audio_url to have it measured. */
   duration_seconds?: number;
   audio_url?: string;
+  /** `speech.seed_audio_1_5` prices Seed Audio 1.5's stems (its own per-second rate, source billed between 2 and 360 seconds). Omit for the default splitter. */
+  model?: string;
+}
+
+// ── Seed Audio 1.5: sound for video, video translation ───────────────────────
+// The model's two video modes. Its prompt-to-audio mode is
+// `speech.seed_audio_1_5` on createSpeech; its stems mode is `model` on
+// createStemSeparation. Both routes bill per second of the SOURCE video,
+// measured server-side, and run inline: the response is the finished (or
+// failed) run. Inputs adapt — a long prompt is cut, extra clips dropped,
+// numbers clamped, an unknown language or format replaced — and every
+// adaptation is listed in `output.notes`.
+
+/** Price a Seed Audio 1.5 video mode: send the source length, or the video to have it measured. */
+export interface EstimateVideoAudioRequest {
+  /** Seconds of source video (billed between 4 and 360). */
+  duration_seconds?: number;
+  /** Measure the source instead of sending duration_seconds. */
+  video_url?: string;
+}
+
+/** A Seed Audio 1.5 quote: the model, and the seconds it bills. */
+export interface SeedAudioCostEstimate extends AudioOperationCostEstimate {
+  model: string;
+  unit: 'total';
+  breakdown: { operation_key: string; base_rate: number; billed_seconds: number } & Record<string, unknown>;
+}
+
+export interface CreateVideoSoundtrackRequest extends TeamBillable, ProjectFileable, Quotable {
+  /** The video to write sound for: MP4 or MOV, 4–360 seconds. An https URL or an upload `asset_url`. */
+  video_url: string;
+  /**
+   * What should be heard: the COMPLETE spoken text (in quotes) plus voice,
+   * emotion and pacing, and any music, ambience and effects. Up to 2048
+   * characters (longer is cut). Required by the API: it must contain every
+   * word spoken in the video, exactly as said.
+   */
+  prompt?: string;
+  /** Up to 6 voice/sound reference clips (wav/mp3, 2–30 s each); extra ones are dropped with a note. There are no preset voices. */
+  audio_urls?: string[];
+  /** Speech speed 0.5–2 (1 = normal). Clamped. */
+  speed?: number;
+  /** Volume 0.5–2 (1 = normal). Clamped. */
+  volume?: number;
+  /** Pitch shift in semitones, -12..12. Clamped. */
+  pitch?: number;
+  /** `mp3` (default), `wav`, `pcm` or `ogg_opus`; anything else runs as `mp3`. */
+  output_format?: string;
+  /** Output sample rate in Hz: 8000, 16000, 24000, 32000, 44100 or 48000. */
+  sample_rate?: number;
+  /** Optional. The endpoint runs on `speech.seed_audio_1_5`; any other value runs on it too, with a note. */
+  model?: string;
+  /** Title for the audio in the user's library. */
+  title?: string;
+}
+
+/** `output` of a completed sound-for-video run: ONE audio file timed to the video (the video is not re-rendered). */
+export interface VideoSoundtrackOutput {
+  audio_id: string;
+  audio_url: string;
+  /** Seconds. */
+  duration: number;
+  notes?: string[];
+}
+
+/** The 30 languages Seed Audio 1.5 dubs into. */
+export type VideoTranslationLanguage =
+  | 'zh' | 'en' | 'ja' | 'ko' | 'de' | 'fr' | 'pt-BR' | 'th' | 'id' | 'vi'
+  | 'ms' | 'fil' | 'it' | 'ru' | 'nl' | 'pl' | 'tr' | 'sv' | 'es-ES' | 'es-MX'
+  | 'ar' | 'pt-PT' | 'fi' | 'da' | 'no' | 'cs' | 'hu' | 'el' | 'ro' | 'hi';
+
+/** A fixed translation for a name or term. */
+export interface VideoTranslationGlossaryTerm {
+  source: string;
+  target: string;
+}
+
+/**
+ * Not project-fileable (a translation returns several files): `project_id` is
+ * a 400. The key needs `videos:write` as well as `audio:write`.
+ */
+export interface CreateVideoTranslationRequest extends TeamBillable, Quotable {
+  /** The video to translate: MP4 or MOV, 4–360 seconds, with Chinese or English speech. */
+  video_url: string;
+  /**
+   * The language to dub into (default `en`). A language name (`Japanese`) or a
+   * bare `es` / `pt` is read as the nearest code; an unknown value runs as
+   * `en`, with a note. `language` is accepted as an alias.
+   */
+  target_language?: VideoTranslationLanguage | (string & {});
+  /** Fixed translations for names and terms, up to 100 pairs. Ignored when `subtitle_url` is sent. */
+  glossaries?: VideoTranslationGlossaryTerm[];
+  /** A target-language SRT to dub from instead of translating automatically (segments of 15 s or less). */
+  subtitle_url?: string;
+  /** How strongly the dubbed dialogue is cleaned up against the background. Default `off`. */
+  dialogue_enhancement?: 'off' | 'low' | 'medium' | 'high';
+  /** Format of the dubbed AUDIO track: `mp3` (default), `wav`, `pcm` or `ogg_opus`. */
+  output_format?: string;
+  /** Sample rate of the dubbed audio track in Hz. */
+  sample_rate?: number;
+  /** Optional. The endpoint runs on `speech.seed_audio_1_5`; any other value runs on it too, with a note. */
+  model?: string;
+  /** Title for the dubbed video in the user's library. */
+  title?: string;
+}
+
+/** `output` of a completed video-translation run. */
+export interface VideoTranslationOutput {
+  /** The dubbed video. */
+  video_id: string | null;
+  video_url: string | null;
+  /** The dubbed audio track on its own. */
+  audio_id: string;
+  audio_url: string;
+  /** Subtitles in the target language. */
+  subtitles_url: string | null;
+  /** Subtitles in the source language. */
+  source_subtitles_url: string | null;
+  target_language: string;
+  /** Seconds. */
+  duration: number;
+  notes?: string[];
 }
 
 /** Background-music config for a faceless reel. */
@@ -2341,6 +2521,599 @@ export interface PictureBook {
   url: string;
   created_at: string;
   updated_at: string;
+}
+
+// ── Drama Studio (/v1/dramas; 503 `drama_unavailable` until it is enabled for the account) ──
+//
+// A drama is a document, not a run: create it (free analysis), read it, then
+// start one job at a time and read it again. Only jobs spend credits; price
+// each with estimateDramaCost first.
+
+export type DramaStyleId =
+  | 'cinematic' | 'k-drama' | 'rom-com' | 'coming-of-age' | 'retro-90s' | 'dark-academia'
+  | 'neo-noir' | 'telenovela' | 'anime' | 'cel-2d' | 'storybook-2d' | 'toon-3d'
+  | 'painterly-3d' | 'cgi' | 'clay';
+export type DramaAspectRatio = '9:16' | '16:9' | '1:1' | '4:3' | '3:4' | '21:9';
+/** `480p` is a cheap draft that can be finished later at 1080p or 4K. */
+export type DramaQuality = '480p' | '720p' | '1080p' | '4k';
+/** `pro`: drafts plus 1080p / 4K finals. `fast`: cheaper, 480p or 720p, no finals. */
+export type DramaEngine = 'pro' | 'fast';
+export type DramaGlam = 'natural' | 'polished' | 'glam';
+/** When a clip is refused by a content check: restage it, try once more, or leave it out. */
+export type DramaBlockedRule = 'rewrite' | 'retry' | 'skip';
+export type DramaExportKind = 'episode' | 'season' | 'pack';
+export type DramaStatus = 'analyzing' | 'cast' | 'episodes' | 'ready' | 'failed';
+export type DramaJobKind = 'faces' | 'cast' | 'plan' | 'clips' | 'final' | 'edit' | 'revise' | 'auto';
+/** An episode by id, or by its number (`2` or `"2"`). */
+export type DramaEpisodeRef = string | number;
+
+export interface DramaEditOptions {
+  /** Trim dead air at the head and tail of each clip. */
+  tighten?: boolean;
+  /** A name card the first time each character appears. */
+  name_cards?: boolean;
+  /** Burned-in subtitles. */
+  subtitles?: boolean;
+  /** An instrumental score under the dialogue. Billed. */
+  music?: boolean;
+}
+
+export interface DramaSettingsInput {
+  /** A style id, or any other text as a free-text look. */
+  style?: DramaStyleId | (string & {});
+  custom_style?: string | null;
+  aspect_ratio?: DramaAspectRatio;
+  engine?: DramaEngine;
+  quality?: DramaQuality;
+  glam?: DramaGlam;
+  blocked_rule?: DramaBlockedRule;
+  /** A language code (`en`, `es`, `ja`, …) or `auto`. */
+  language?: string;
+  episode_count?: number | 'auto';
+  episode_seconds?: number;
+  voice_lock?: boolean;
+  continuity?: boolean;
+  auto_faces?: boolean;
+  edit?: DramaEditOptions;
+}
+
+export interface DramaSettings {
+  style: DramaStyleId;
+  custom_style: string | null;
+  aspect_ratio: DramaAspectRatio;
+  engine: DramaEngine;
+  quality: DramaQuality;
+  glam: DramaGlam;
+  blocked_rule: DramaBlockedRule;
+  episode_count: number | 'auto';
+  episode_seconds: number;
+  language: string;
+  voice_lock: boolean;
+  continuity: boolean;
+  auto_faces: boolean;
+  edit: Required<DramaEditOptions>;
+}
+
+/** Exactly one source: `script` (text), `script_url` (a PDF, DOCX, FDX, TXT, MD or Fountain file) or `idea`. */
+export interface CreateDramaRequest {
+  script?: string;
+  script_url?: string;
+  script_name?: string;
+  idea?: string;
+  title?: string;
+  style?: DramaSettingsInput['style'];
+  aspect_ratio?: DramaAspectRatio;
+  engine?: DramaEngine;
+  quality?: DramaQuality;
+  language?: string;
+  episode_count?: number | 'auto';
+  episode_seconds?: number;
+  /** Any other setting (glam, blocked_rule, voice_lock, …). */
+  settings?: DramaSettingsInput;
+}
+
+export type DramaJob =
+  | { kind: 'faces'; cast_ids?: string[] }
+  | { kind: 'cast'; cast_ids?: string[]; look_ids?: string[]; redo?: boolean }
+  | { kind: 'plan'; episode_ids?: DramaEpisodeRef[]; redo?: boolean }
+  | { kind: 'clips'; episode_id: DramaEpisodeRef; clip_ids?: string[]; redo?: boolean; quality?: DramaQuality }
+  | { kind: 'final'; episode_id: DramaEpisodeRef; clip_ids?: string[]; resolution?: '1080p' | '4k' }
+  | { kind: 'edit'; episode_id: DramaEpisodeRef; options?: DramaEditOptions; instruction?: string }
+  | { kind: 'revise'; target: { cast_id: string; look_id?: string } | { episode_id: DramaEpisodeRef; clip_id: string }; instruction: string }
+  | { kind: 'auto'; episode_ids?: DramaEpisodeRef[] };
+
+export interface RunDramaJobRequest {
+  job: DramaJob;
+  /** A cap: the job is quoted first and, above it, nothing starts (409 `over_max_credits` with the quote). */
+  max_credits?: number;
+}
+
+export interface DramaLineInput {
+  speaker_id?: string;
+  speaker_name?: string;
+  kind?: 'dialogue' | 'voiceover' | 'offscreen';
+  text: string;
+  delivery?: string;
+}
+
+/** Free edits; the keys present are applied in this order: title, settings, choose_face, cast, add_look, clip, use_take, use_edit. */
+export interface UpdateDramaRequest {
+  title?: string;
+  settings?: DramaSettingsInput;
+  choose_face?: { cast_id: string; version_id: string };
+  cast?: {
+    cast_id: string; name?: string; role?: string; tier?: 'lead' | 'supporting' | 'minor';
+    description?: string; personality?: string; age?: number | null; optional?: boolean; voice_description?: string;
+  };
+  add_look?: { cast_id: string; name: string; description: string; episode_indexes?: number[] };
+  clip?: {
+    episode_id: DramaEpisodeRef; clip_id: string; title?: string; prompt?: string; direction?: string; seconds?: number;
+    lines?: DramaLineInput[]; on_screen?: Array<{ kind?: string; text: string; cast_id?: string | null }>;
+    cast?: Array<{ cast_id: string; look_id?: string | null }>; location_id?: string | null; location_look_id?: string | null;
+  };
+  use_take?: { episode_id: DramaEpisodeRef; clip_id: string; take_id: string };
+  use_edit?: { episode_id: DramaEpisodeRef; edit_id: string };
+}
+
+export interface DramaNextStep {
+  /** wait | stop | generate_faces | choose_faces | generate_cast | plan_episodes | shoot_episode | finish_episode | make_edit | export | auto | start_over */
+  action: string;
+  /** True when the step can spend credits: price it with estimateDramaCost first. */
+  billable: boolean;
+  /** Body for estimateDramaCost / runDramaJob. */
+  job?: DramaJob;
+  /** Body for updateDrama. */
+  update?: UpdateDramaRequest;
+  /** Body for exportDrama. */
+  export?: { kind: DramaExportKind; episode_id?: string };
+  cast_ids?: string[];
+  episode_ids?: string[];
+  choices?: Array<{ cast_id: string; name: string; version_ids: string[] }>;
+  resolutions?: string[];
+  kinds?: string[];
+  note?: string;
+}
+
+export interface DramaCastItem {
+  id: string;
+  kind: 'character' | 'location' | 'prop';
+  name: string;
+  role: string;
+  optional: boolean;
+  /** Characters only. */
+  protected?: boolean;
+  face_chosen?: boolean;
+  face_version_id?: string | null;
+  face_options?: Array<{ id: string; url: string }>;
+  voice_ready?: boolean | null;
+  looks: Array<{ id: string; name: string; ready: boolean; url: string | null }>;
+}
+
+export interface DramaEditSummary { id: string; name: string; status: string; url: string | null }
+
+export interface DramaEpisodeSummary {
+  id: string;
+  index: number;
+  title: string;
+  synopsis: string;
+  plan_status: 'none' | 'planning' | 'ready' | 'failed';
+  seconds: number;
+  clip_count: number;
+  clips_ready: number;
+  clips_failed: number;
+  film_url: string | null;
+  current_edit_id: string | null;
+  edits: DramaEditSummary[];
+}
+
+export interface Drama {
+  object: 'drama';
+  id: string;
+  title: string;
+  logline: string;
+  status: DramaStatus;
+  /** Studio deep link. */
+  url: string;
+  created_at: string;
+  updated_at: string;
+  analysis: {
+    status: 'running' | 'done' | 'failed' | 'paused';
+    stage: string;
+    progress: number;
+    episodes_done: number;
+    episodes_total: number;
+    error: string | null;
+  };
+  settings: DramaSettings;
+  spent_credits: number;
+  job: {
+    running: boolean;
+    kind: DramaJobKind | 'analyze' | null;
+    stage: string | null;
+    done: number;
+    total: number;
+    error: string | null;
+    stop_requested: boolean;
+    skipped: Array<{ label: string; reason: string }>;
+  };
+  cast: DramaCastItem[];
+  episodes: DramaEpisodeSummary[];
+  /** What can be done now, each with the body to send. Suggestions only: reading them starts nothing. */
+  next_steps: DramaNextStep[];
+  /** Set when runDramaJob replayed an earlier call with the same idempotency key. */
+  replayed?: boolean;
+}
+
+export interface DramaListItem {
+  object: 'drama';
+  id: string;
+  title: string;
+  logline: string;
+  status: DramaStatus;
+  style: DramaStyleId;
+  aspect_ratio: DramaAspectRatio;
+  episode_count: number;
+  episodes_ready: number;
+  cover_url: string | null;
+  url: string;
+  updated_at: string;
+}
+
+export interface DramaClip {
+  id: string;
+  index: number;
+  title: string;
+  seconds: number;
+  status: 'none' | 'generating' | 'ready' | 'failed';
+  error: string | null;
+  flagged: unknown;
+  prompt: string;
+  lines: Array<{ kind: string; speaker_id: string | null; speaker: string | null; text: string; delivery: string | null }>;
+  cast_looks: Array<{ cast_id: string; name: string | null; look_id: string | null; look_name: string | null }>;
+  current_take_id: string | null;
+  takes: Array<{ id: string; number: number; resolution: string; status: string; draft: boolean; url: string | null }>;
+}
+
+export interface DramaEpisode {
+  object: 'drama_episode';
+  id: string;
+  drama_id: string;
+  index: number;
+  title: string;
+  synopsis: string;
+  plan_status: 'none' | 'planning' | 'ready' | 'failed';
+  plan_error: string | null;
+  seconds: number;
+  film_url: string | null;
+  current_edit_id: string | null;
+  edits: DramaEditSummary[];
+  scenes: Array<{ id: string; label: string; heading: string }>;
+  clips: DramaClip[];
+}
+
+export interface DramaCostEstimate {
+  object: 'drama_cost_estimate';
+  job: DramaJob;
+  lines: Array<{ unit: 'face' | 'sheet' | 'world' | 'voice' | 'clip' | 'final' | 'music'; label: string; count: number; seconds: number; total: number }>;
+  total: number;
+  /** True when part of the price is a forecast (episodes not planned yet). */
+  estimated: boolean;
+  /** Free work the job also does. */
+  free: string[];
+  current_credits: number | null;
+  affordable: boolean | null;
+}
+
+export interface DramaExport {
+  object: 'drama_export';
+  kind: DramaExportKind;
+  url: string;
+  file_name: string;
+  bytes: number;
+}
+
+// ── Music Video Studio (/v1/music-video-projects; the app's 404 until it is enabled for the account) ──
+//
+// A project is a document, not a run: create it from a song (free read), read
+// it, then run one job at a time. Paid jobs (cast, keyframes, shoot, final):
+// price each with quoteMusicVideoJob first and pass the agreed total as
+// max_credits.
+
+export type MusicVideoMode = 'mix' | 'performance' | 'story' | 'visualizer' | 'lyric';
+export type MusicVideoTier = 'economy' | 'standard' | 'cinematic';
+export type MusicVideoAspectRatio = '16:9' | '9:16' | '1:1';
+export type MusicVideoStage = 'song' | 'direction' | 'storyboard' | 'shoot' | 'release';
+export type MusicVideoJobKind = 'read' | 'treatments' | 'plan' | 'cast' | 'keyframes' | 'shoot' | 'final' | 'assemble' | 'release';
+export type MusicVideoOutputKind = 'full' | 'hook' | 'canvas' | 'lyric' | 'poster';
+export type MusicVideoLyricLayout = 'line' | 'karaoke' | 'big-word';
+/** A shot by id, or by its 1-based number ("Shot 4" = 4). */
+export type MusicVideoShotRef = string | number;
+
+export interface MusicVideoCaptions {
+  enabled?: boolean;
+  preset_id?: string;
+  position?: 'top' | 'middle' | 'bottom';
+  layout?: MusicVideoLyricLayout;
+}
+
+export interface MusicVideoSettingsInput {
+  mode?: MusicVideoMode;
+  tier?: MusicVideoTier;
+  style?: string;
+  custom_style?: string;
+  aspect_ratio?: MusicVideoAspectRatio;
+  density?: 'low' | 'medium' | 'high';
+  isolate_vocals?: boolean;
+  final_resolution?: '1080p' | '4k';
+  /** One model for every shot (a shot's own `engine` still wins); null or "auto" = the tier picks per shot. Quote again after changing it. */
+  engine?: MusicVideoShotEngine | 'auto' | null;
+  /** Clip resolution for every shot; each model renders the nearest it supports; null or "auto" = each model's default. Quote again after changing it. */
+  resolution?: MusicVideoResolution | 'auto' | null;
+  captions?: boolean | MusicVideoCaptions;
+}
+
+/** `song_url` (https or an upload's asset_url) or `run_id` (a finished music run). */
+export interface CreateMusicVideoProjectRequest extends MusicVideoSettingsInput {
+  song_url?: string;
+  run_id?: string;
+  song?: { url?: string; run_id?: string; title?: string; lyrics?: string };
+  title?: string;
+  lyrics?: string;
+  settings?: MusicVideoSettingsInput;
+  team_id?: string;
+}
+
+export interface MusicVideoReleaseOutput {
+  kind: MusicVideoOutputKind;
+  hook_id?: string;
+  start_sec?: number;
+  end_sec?: number;
+  shot_id?: MusicVideoShotRef;
+  layout?: MusicVideoLyricLayout;
+  backdrop_shot_id?: MusicVideoShotRef;
+  at_sec?: number;
+  captions?: boolean;
+}
+
+export type MusicVideoJob =
+  | { kind: 'read' }
+  | { kind: 'treatments'; redo?: boolean }
+  | { kind: 'plan'; redo?: boolean }
+  | { kind: 'cast'; cast_ids?: string[]; set_ids?: string[]; redo?: boolean }
+  | { kind: 'keyframes'; shot_ids?: MusicVideoShotRef[]; section_index?: number; redo?: boolean; instruction?: string }
+  | { kind: 'shoot'; shot_ids?: MusicVideoShotRef[]; section_index?: number; redo?: boolean }
+  | { kind: 'final'; shot_ids?: MusicVideoShotRef[]; resolution?: '1080p' | '4k' }
+  | { kind: 'assemble'; captions?: MusicVideoCaptions }
+  | { kind: 'release'; outputs: MusicVideoReleaseOutput[] };
+
+export interface RunMusicVideoJobRequest {
+  job: MusicVideoJob;
+  /** The quote total the user agreed to: the run never charges above it (units that do not fit are skipped, not charged). */
+  max_credits?: number;
+}
+
+/** Project edits (free). Range: `"full"`, a hook id, `{ hook_id }`, `{ start_sec, end_sec }` or `{ full: true }`. */
+export interface UpdateMusicVideoProjectRequest {
+  title?: string;
+  settings?: MusicVideoSettingsInput;
+  range?: string | { hook_id?: string; start_sec?: number; end_sec?: number; full?: boolean };
+  chosen_treatment_id?: string;
+  brief?: string;
+}
+
+export interface MusicVideoCastInput {
+  name: string;
+  role?: 'artist' | 'character';
+  source: 'photos' | 'influencer' | 'element' | 'generated' | 'masked';
+  photo_urls?: string[];
+  influencer_id?: string;
+  element_id?: string;
+  description?: string;
+}
+
+/** Video engines a shot may pin. */
+export type MusicVideoShotEngine = 'seedance25' | 'seedance25_flash' | 'kling4_flash' | 'h3_turbo' | 'h3_lipsync';
+/** Camera presets (prompt words only; never change a price). */
+export type MusicVideoCameraPreset =
+  | 'static' | 'push_in' | 'pull_back' | 'orbit_360' | 'arc_left' | 'handheld' | 'steadicam' | 'tracking'
+  | 'crane_up' | 'crane_down' | 'truck_left' | 'truck_right' | 'tilt_up' | 'whip_pan' | 'low_angle_rise' | 'top_down';
+/** Motion styles (prompt words only; never change a price). */
+export type MusicVideoMotionStyle = 'slow_motion' | 'speed_ramp' | 'energetic';
+/** Clip resolutions (h3_turbo / h3_lipsync 480p, 768p, 1080p; seedance25_flash 480p, 720p; kling4_flash 720p; seedance25 drafts at 480p). */
+export type MusicVideoResolution = '480p' | '720p' | '768p' | '1080p';
+
+export interface MusicVideoShotPatch {
+  prompt?: string;
+  motion?: string;
+  role?: 'performance' | 'story' | 'broll' | 'visual';
+  cast_ids?: string[];
+  set_id?: string | null;
+  lip_sync?: boolean;
+  /** null = back to the project tier. */
+  tier?: MusicVideoTier | null;
+  /** Pin the video engine; null (or "auto") = the tier picks. A singing shot on an engine that cannot hear the song gets a lip-sync pass, priced in the quote. */
+  engine?: MusicVideoShotEngine | 'auto' | null;
+  /** Camera preset; null (or "none") = the shot's motion text decides. */
+  camera?: MusicVideoCameraPreset | 'none' | null;
+  /** Motion style; null (or "natural") = natural. */
+  motion_style?: MusicVideoMotionStyle | 'natural' | null;
+  /** Clip resolution for this shot; null (or "auto") = the project's. */
+  resolution?: MusicVideoResolution | 'auto' | null;
+}
+
+export interface MusicVideoShotOp {
+  /** `set` applies tier / engine / resolution / camera / motion_style / lip_sync to every shot in `shot_ids` (never moves a shot). */
+  op: 'split' | 'merge' | 'delete' | 'reorder' | 'retime' | 'reuse' | 'set';
+  shot_id?: MusicVideoShotRef;
+  shot_ids?: MusicVideoShotRef[];
+  at_sec?: number;
+  section_index?: number;
+  start_sec?: number;
+  end_sec?: number;
+  source_shot_id?: MusicVideoShotRef | null;
+  /** set: null (or "default" / "project") = back to the project tier. */
+  tier?: MusicVideoTier | 'default' | 'project' | null;
+  /** set: null (or "auto") = the tier picks. */
+  engine?: MusicVideoShotEngine | 'auto' | null;
+  /** set: null (or "none") = no preset. */
+  camera?: MusicVideoCameraPreset | 'none' | null;
+  /** set: null (or "natural") = natural. */
+  motion_style?: MusicVideoMotionStyle | 'natural' | null;
+  /** set: sing those shots on camera, or not. */
+  lip_sync?: boolean;
+  /** set: clip resolution for those shots; null (or "auto") = the project's. */
+  resolution?: MusicVideoResolution | 'auto' | null;
+}
+
+export interface MusicVideoNextStep {
+  /** wait | stop | set_song | read_song | pick_range | write_treatments | choose_treatment | add_cast | draw_cast | plan | replan | draw_keyframes | review_animatic | shoot | retry_failed | finish_drafts | assemble | release | export */
+  action: string;
+  /** True when the step can spend credits: quote it first and get the user's OK on the exact total. */
+  billable: boolean;
+  hint: string;
+  /** Body for quoteMusicVideoJob / runMusicVideoJob. */
+  job?: MusicVideoJob;
+  /** Body for updateMusicVideoProject. */
+  update?: UpdateMusicVideoProjectRequest;
+  call?: { method: string; path: string; body?: Record<string, unknown> };
+}
+
+export interface MusicVideoProject {
+  object: 'music_video_project';
+  id: string;
+  title: string;
+  stage: MusicVideoStage;
+  /** Studio deep link. */
+  url: string;
+  editable: boolean;
+  team_id: string | null;
+  created_at: string;
+  updated_at: string;
+  song: { title: string; source: string; duration_sec: number; url: string } | null;
+  read: {
+    status: 'none' | 'working' | 'ready' | 'failed';
+    duration_sec: number; tempo: number | null; key: string | null; has_vocals: boolean | null;
+    timed_lyrics: boolean; sections: number; choruses: number; lines: number; error: string | null;
+  };
+  range: { start_sec: number; end_sec: number; seconds: number; source: string; hook_id: string | null } | null;
+  hooks: Array<{ id: string; kind: string; label: string; start_sec: number; end_sec: number; seconds: number; first_line: string | null; reason: string | null }>;
+  settings: Record<string, unknown>;
+  direction: {
+    status: string; error: string | null; chosen_treatment_id: string | null; brief: string;
+    treatments: Array<{ id: string; title: string; logline: string; palette: string[]; why_it_fits: string; suggested_mode: MusicVideoMode | null; source: string }>;
+  };
+  cast: Array<Record<string, unknown> & { id: string; name: string; role: string; source: string }>;
+  sets: Array<Record<string, unknown> & { id: string; name: string }>;
+  plan: { status: string; stale: boolean; song_feel: string | null; error: string | null };
+  shots: { total: number; generated: number; reuse: number; keyframes_ready: number; clips_ready: number; drafts: number; singing: number; failed: number; working: number };
+  stems: { status: string; error: string | null };
+  cut: { id: string; number: number; name: string; status: string; url: string | null; captioned_url: string | null; thumbnail_url: string | null; seconds: number; aspect_ratio: string; drafts: number; stills: number; error: string | null } | null;
+  cut_count: number;
+  outputs: Array<{ id: string; kind: MusicVideoOutputKind; label: string; status: string; url: string | null; thumbnail_url: string | null; aspect_ratio: string; seconds: number; error: string | null }>;
+  job: {
+    running: boolean; kind: MusicVideoJobKind | null; stage: string | null; done: number; total: number; stop_requested: boolean;
+    ceiling_credits: number | null; spent_credits: number; skipped: Array<{ label: string; reason: string }>; skipped_more?: number;
+    error: string | null; started_at: string | null; finished_at: string | null;
+  };
+  spent_credits: number;
+  /** What can be done now, each with the body to send. Suggestions only: reading them starts nothing. */
+  next_steps: MusicVideoNextStep[];
+  /** Create / set song: why the song is not set yet. */
+  warnings?: string[];
+  /** Shot ops that could not apply. */
+  skipped_ops?: Array<{ index: number; reason: string }>;
+  /** runMusicVideoJob: the quote the job started under. */
+  quote?: MusicVideoQuote;
+  /** Set when runMusicVideoJob replayed an earlier call with the same idempotency key. */
+  replayed?: boolean;
+}
+
+export interface MusicVideoProjectListItem {
+  object: 'music_video_project';
+  id: string;
+  title: string;
+  stage: MusicVideoStage;
+  mode: MusicVideoMode;
+  aspect_ratio: MusicVideoAspectRatio;
+  style: string;
+  seconds: number;
+  shot_count: number;
+  clips_ready: number;
+  busy: boolean;
+  cover_url: string | null;
+  preview_url: string | null;
+  url: string;
+  updated_at: string;
+}
+
+export interface MusicVideoSong {
+  object: 'music_video_song';
+  project_id: string;
+  title: string | null;
+  status: string;
+  duration_sec: number;
+  tempo: number | null;
+  key: string | null;
+  sections: Array<{ index: number; label: string; kind: string; start_sec: number; end_sec: number; energy: number; refrain: boolean; lyric: string }>;
+  lines: Array<{ index: number; section_index: number; start_sec: number; end_sec: number; text: string }>;
+  hooks: MusicVideoProject['hooks'];
+}
+
+export interface MusicVideoShot {
+  object?: 'music_video_shot';
+  id: string;
+  number: number;
+  section_index: number;
+  section: string;
+  start_sec: number;
+  end_sec: number;
+  seconds: number;
+  role: string;
+  sung_line: string | null;
+  sings: boolean;
+  tier: MusicVideoTier;
+  /** The engine that renders the clip: the shot's pinned engine, else the project's, else the tier's pick. */
+  engine: string;
+  /** The engine this shot pins (null = the project's, else the tier picks). */
+  engine_override: MusicVideoShotEngine | null;
+  /** The resolution the clip is shot at (a draft: 480p). */
+  resolution?: string;
+  /** The resolution this shot asks for (null = the project's). */
+  resolution_override?: MusicVideoResolution | null;
+  camera: MusicVideoCameraPreset | null;
+  motion_style: MusicVideoMotionStyle | null;
+  cast_ids: string[];
+  set_id: string | null;
+  prompt: string;
+  status: string;
+  reuse_of: string | null;
+  keyframe: Record<string, unknown> & { status: string; chosen_take_id: string | null };
+  clip: Record<string, unknown> & { status: string; chosen_take_id: string | null };
+  failure: unknown;
+}
+
+export interface MusicVideoQuote {
+  object: 'music_video_quote';
+  job: MusicVideoJob;
+  lines: Array<{ unit: string; label: string; count: number; seconds: number; total: number }>;
+  total: number;
+  /** Free work the job also does. */
+  free: string[];
+  /** Units the job would skip, and why (never charged). */
+  skipped: Array<{ label: string; reason: string }>;
+  skipped_more?: number;
+  max_credits?: number;
+  current_credits?: number | null;
+  affordable?: boolean | null;
+}
+
+export interface MusicVideoExport {
+  object: 'music_video_export';
+  kind: string;
+  url: string;
+  file_name: string;
+  bytes: number;
+  left_out?: string[];
 }
 
 export interface CreateSoundEffectRequest extends TeamBillable, ProjectFileable, Quotable {
@@ -4832,10 +5605,58 @@ export class GenFireClient {
 
   /**
    * Split a song into stems. **Billable** per second of the source. The
-   * completed run's output carries `stems[{ name, audio_url, audio_id }]`.
+   * completed run's output is a {@link StemSeparationOutput}:
+   * `stems[{ name, audio_url, audio_id }]`. With
+   * `model: 'speech.seed_audio_1_5'` Seed Audio 1.5 splits any audio into
+   * tracks it names itself, and each stem also carries `type` and
+   * `description`.
    */
   createStemSeparation(input: CreateStemSeparationRequest, options: RequestOptions = {}): Promise<Run> {
     return this.request<Run>('POST', '/audio/stem-separations', {
+      body: input,
+      idempotencyKey: options.idempotencyKey,
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  // ── Seed Audio 1.5: sound for video, video translation ─────────────────────
+
+  /** Price sound for a video by duration, or by `video_url` (measured server-side). Free; returns a `quote_token`. */
+  estimateVideoSoundtrackCost(input: EstimateVideoAudioRequest, signal?: AbortSignal): Promise<SeedAudioCostEstimate> {
+    return this.request<SeedAudioCostEstimate>('POST', '/audio/video-soundtracks/estimate-cost', { body: input, signal });
+  }
+
+  /**
+   * Write the sound for a video with Seed Audio 1.5: speech, music and sound
+   * effects timed to the picture, returned as ONE audio file (the video is not
+   * re-rendered). **Billable** per second of the source video. Runs inline:
+   * the returned run is already `completed` (output: {@link VideoSoundtrackOutput})
+   * or `failed`.
+   */
+  createVideoSoundtrack(input: CreateVideoSoundtrackRequest, options: RequestOptions = {}): Promise<Run> {
+    return this.request<Run>('POST', '/audio/video-soundtracks', {
+      body: input,
+      idempotencyKey: options.idempotencyKey,
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /** Price a video translation by duration, or by `video_url` (measured server-side). Free; returns a `quote_token`. */
+  estimateVideoTranslationCost(input: EstimateVideoAudioRequest, signal?: AbortSignal): Promise<SeedAudioCostEstimate> {
+    return this.request<SeedAudioCostEstimate>('POST', '/audio/video-translations/estimate-cost', { body: input, signal });
+  }
+
+  /**
+   * Dub a video with Chinese or English speech into another language with
+   * Seed Audio 1.5. **Billable** per second of the source video; needs the
+   * `videos:write` scope as well as `audio:write`. Runs inline: the returned
+   * run is already `completed` (output: {@link VideoTranslationOutput} — the
+   * dubbed video, its audio track and both subtitle files) or `failed`.
+   */
+  createVideoTranslation(input: CreateVideoTranslationRequest, options: RequestOptions = {}): Promise<Run> {
+    return this.request<Run>('POST', '/audio/video-translations', {
       body: input,
       idempotencyKey: options.idempotencyKey,
       signal: options.signal,
@@ -5128,6 +5949,221 @@ export class GenFireClient {
   /** Export a picture book (free): interior-pdf | cover-pdf | ebook-pdf | images-zip. */
   exportPictureBook(bookId: string, kind: PictureBookExportKind, signal?: AbortSignal): Promise<PictureBookExport> {
     return this.request<PictureBookExport>('POST', `/picture-books/${encodeURIComponent(bookId)}/export`, { body: { kind }, signal });
+  }
+
+  // ── Drama Studio (/v1/dramas; 503 `drama_unavailable` until it is enabled for the account) ──
+
+  /**
+   * Start a Drama Studio series from a `script`, a `script_url` or an `idea`.
+   * Free: the script is split into episodes and analysed into one cast and
+   * world in the background (minutes). Read it with {@link getDrama} until
+   * `analysis.status` is `done`, then follow its `next_steps`. An
+   * `idempotencyKey` makes a retry return the same drama.
+   */
+  createDrama(input: CreateDramaRequest, options: RequestOptions = {}): Promise<Drama> {
+    return this.request<Drama>('POST', '/dramas', {
+      body: input,
+      idempotencyKey: options.idempotencyKey,
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /** Your dramas, newest first. `q` filters by title. */
+  listDramas(params: { q?: string } = {}, signal?: AbortSignal): Promise<ListResponse<DramaListItem>> {
+    return this.request<ListResponse<DramaListItem>>('GET', '/dramas', { query: { q: params.q }, signal });
+  }
+
+  /** One drama, compactly: status, analysis, settings, job, cast, episodes and `next_steps`. */
+  getDrama(dramaId: string, signal?: AbortSignal): Promise<Drama> {
+    return this.request<Drama>('GET', `/dramas/${encodeURIComponent(dramaId)}`, { signal });
+  }
+
+  /** One episode in full: scenes and every clip with its lines, cast looks and takes. `episode` is its id or number. */
+  getDramaEpisode(dramaId: string, episode: DramaEpisodeRef, signal?: AbortSignal): Promise<DramaEpisode> {
+    return this.request<DramaEpisode>('GET', `/dramas/${encodeURIComponent(dramaId)}/episodes/${encodeURIComponent(String(episode))}`, { signal });
+  }
+
+  /** Price a job without starting it (free). */
+  estimateDramaCost(dramaId: string, job: DramaJob, signal?: AbortSignal): Promise<DramaCostEstimate> {
+    return this.request<DramaCostEstimate>('POST', `/dramas/${encodeURIComponent(dramaId)}/estimate`, { body: { job }, signal });
+  }
+
+  /**
+   * Start one job: the only drama call that spends credits. Price it with
+   * {@link estimateDramaCost} first and pass the agreed total as `max_credits`:
+   * above it nothing starts (409 `over_max_credits`). Returns at once with the
+   * drama; follow `job` with {@link getDrama}. One job runs at a time (409
+   * `busy`). Reuse the same `idempotencyKey` when retrying: it replays instead
+   * of starting (and billing) a second job.
+   */
+  runDramaJob(dramaId: string, input: RunDramaJobRequest, options: RequestOptions = {}): Promise<Drama> {
+    return this.request<Drama>('POST', `/dramas/${encodeURIComponent(dramaId)}/jobs`, {
+      body: input,
+      idempotencyKey: options.idempotencyKey,
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /** Free edits (settings, faces, cast, looks, clip text, takes, edits). Nothing renders or spends. */
+  updateDrama(dramaId: string, input: UpdateDramaRequest, signal?: AbortSignal): Promise<Drama> {
+    return this.request<Drama>('PATCH', `/dramas/${encodeURIComponent(dramaId)}`, { body: input, signal });
+  }
+
+  /** Stop the running job between units: work already sent finishes and is billed. */
+  stopDrama(dramaId: string, signal?: AbortSignal): Promise<Drama> {
+    return this.request<Drama>('POST', `/dramas/${encodeURIComponent(dramaId)}/stop`, { body: {}, signal });
+  }
+
+  /** Export (free): `episode` (one MP4), `season` (every finished episode in one MP4) or `pack` (a zip). */
+  exportDrama(dramaId: string, kind: DramaExportKind, options: { episodeId?: DramaEpisodeRef; signal?: AbortSignal } = {}): Promise<DramaExport> {
+    const body: Record<string, unknown> = { kind };
+    if (options.episodeId !== undefined && options.episodeId !== null && options.episodeId !== '') body.episode_id = options.episodeId;
+    return this.request<DramaExport>('POST', `/dramas/${encodeURIComponent(dramaId)}/export`, { body, signal: options.signal });
+  }
+
+  // ── Music Video Studio (/v1/music-video-projects; the app's 404 until it is enabled for the account) ──
+
+  /**
+   * Start a Music Video Studio project for one song (`song_url` or `run_id`).
+   * Free: the song read (lyrics, sections, beats, hooks) runs in the
+   * background. Read it with {@link getMusicVideoProject} until `read.status`
+   * is `ready`, then follow its `next_steps`. An `idempotencyKey` makes a
+   * retry return the same project.
+   */
+  createMusicVideoProject(input: CreateMusicVideoProjectRequest, options: RequestOptions = {}): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('POST', '/music-video-projects', {
+      body: input,
+      // Always keyed (as Python): a network retry inside this call returns the same project.
+      idempotencyKey: keyUnlessInHeaders(options),
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /** Your music video projects (and your teams'), most recent first. */
+  listMusicVideoProjects(signal?: AbortSignal): Promise<ListResponse<MusicVideoProjectListItem>> {
+    return this.request<ListResponse<MusicVideoProjectListItem>>('GET', '/music-video-projects', { signal });
+  }
+
+  /** Modes, tiers, styles, caption presets, release outputs, limits and unit prices. */
+  getMusicVideoCatalogs(signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>('GET', '/music-video-projects/catalogs', { signal });
+  }
+
+  /** One project, compactly: song read, range, direction, cast, sets, shot counts, cut, outputs, job and `next_steps`. */
+  getMusicVideoProject(projectId: string, signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('GET', `/music-video-projects/${encodeURIComponent(projectId)}`, { signal });
+  }
+
+  /** Delete a project and its files. */
+  deleteMusicVideoProject(projectId: string, signal?: AbortSignal): Promise<{ object: 'music_video_project'; id: string; deleted: true }> {
+    return this.request('DELETE', `/music-video-projects/${encodeURIComponent(projectId)}`, { signal });
+  }
+
+  /** The song map: sections with their lyric and times, lyric lines and hook windows. */
+  getMusicVideoSong(projectId: string, signal?: AbortSignal): Promise<MusicVideoSong> {
+    return this.request<MusicVideoSong>('GET', `/music-video-projects/${encodeURIComponent(projectId)}/song`, { signal });
+  }
+
+  /** Replace the song (`url` or `run_id`): resets everything derived from it; refused once paid takes exist. */
+  setMusicVideoSong(projectId: string, song: { url?: string; run_id?: string; title?: string; lyrics?: string }, signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/song`, { body: song, signal });
+  }
+
+  /** Free project edits: title, settings, range, chosen treatment, brief. */
+  updateMusicVideoProject(projectId: string, input: UpdateMusicVideoProjectRequest, signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('PATCH', `/music-video-projects/${encodeURIComponent(projectId)}`, { body: input, signal });
+  }
+
+  /** Add a cast member (free; a `generated` portrait is drawn by a paid `cast` job). */
+  addMusicVideoCast(projectId: string, input: MusicVideoCastInput, signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/cast`, { body: input, signal });
+  }
+
+  /** Remove a cast member. */
+  removeMusicVideoCast(projectId: string, castId: string, signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('DELETE', `/music-video-projects/${encodeURIComponent(projectId)}/cast/${encodeURIComponent(castId)}`, { signal });
+  }
+
+  /** Add a set (free; a set with no `ref_urls` gets a picture from a paid `cast` job). */
+  addMusicVideoSet(projectId: string, input: { name: string; description?: string; ref_urls?: string[] }, signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/sets`, { body: input, signal });
+  }
+
+  /** Remove a set. */
+  removeMusicVideoSet(projectId: string, setId: string, signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('DELETE', `/music-video-projects/${encodeURIComponent(projectId)}/sets/${encodeURIComponent(setId)}`, { signal });
+  }
+
+  /** The shot list (the animatic), optionally one song section. */
+  listMusicVideoShots(projectId: string, params: { section_index?: number } = {}, signal?: AbortSignal): Promise<ListResponse<MusicVideoShot>> {
+    return this.request<ListResponse<MusicVideoShot>>('GET', `/music-video-projects/${encodeURIComponent(projectId)}/shots`, { query: { section_index: params.section_index }, signal });
+  }
+
+  /** One shot (id or number) with its full prompt and every take. */
+  getMusicVideoShot(projectId: string, shot: MusicVideoShotRef, signal?: AbortSignal): Promise<MusicVideoShot> {
+    return this.request<MusicVideoShot>('GET', `/music-video-projects/${encodeURIComponent(projectId)}/shots/${encodeURIComponent(String(shot))}`, { signal });
+  }
+
+  /** Edit one shot (free). Redraw or reshoot it to see the change. */
+  updateMusicVideoShot(projectId: string, shot: MusicVideoShotRef, input: MusicVideoShotPatch, signal?: AbortSignal): Promise<MusicVideoShot> {
+    return this.request<MusicVideoShot>('PATCH', `/music-video-projects/${encodeURIComponent(projectId)}/shots/${encodeURIComponent(String(shot))}`, { body: input, signal });
+  }
+
+  /** Storyboard edits (split, merge, delete, reorder, retime, reuse, and `set` for per-shot fields on many shots), in order. Ops that cannot apply come back in `skipped_ops`. */
+  editMusicVideoShots(projectId: string, ops: MusicVideoShotOp[], signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/shots/ops`, { body: { ops }, signal });
+  }
+
+  /** Choose the keyframe or clip take a shot uses (free). */
+  selectMusicVideoTake(projectId: string, shot: MusicVideoShotRef, kind: 'keyframe' | 'clip', takeId: string, signal?: AbortSignal): Promise<MusicVideoShot> {
+    return this.request<MusicVideoShot>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/shots/${encodeURIComponent(String(shot))}/${kind}/select`, { body: { take_id: takeId }, signal });
+  }
+
+  /** Use your own image (an https URL or an upload's asset_url) as a shot's keyframe. */
+  uploadMusicVideoKeyframe(projectId: string, shot: MusicVideoShotRef, url: string, signal?: AbortSignal): Promise<MusicVideoShot> {
+    return this.request<MusicVideoShot>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/shots/${encodeURIComponent(String(shot))}/keyframe/upload`, { body: { url }, signal });
+  }
+
+  /** The cut the player shows and the release pack renders from. */
+  selectMusicVideoCut(projectId: string, cutId: string, signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/cuts/select`, { body: { cut_id: cutId }, signal });
+  }
+
+  /** Price a job without starting it (free), with the function the job runs. */
+  quoteMusicVideoJob(projectId: string, job: MusicVideoJob, signal?: AbortSignal): Promise<MusicVideoQuote> {
+    return this.request<MusicVideoQuote>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/quote`, { body: { job }, signal });
+  }
+
+  /**
+   * Start one job: the only music video call that can spend credits (`cast`,
+   * `keyframes`, `shoot`, `final`). Price it with {@link quoteMusicVideoJob}
+   * first and pass the agreed total as `max_credits`: the run never charges
+   * above it (units that do not fit are skipped and not charged). Returns at
+   * once with the project; follow `job` with {@link getMusicVideoProject}. One
+   * job runs at a time (409 `busy`). Reuse the same `idempotencyKey` when
+   * retrying: it replays instead of starting (and billing) a second job.
+   */
+  runMusicVideoJob(projectId: string, input: RunMusicVideoJobRequest, options: RequestOptions = {}): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/jobs`, {
+      body: input,
+      // Always keyed (as Python): pass your own key to make a later retry replay instead of starting a second job.
+      idempotencyKey: keyUnlessInHeaders(options),
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /** Stop the running job between units: work already sent finishes and is billed. */
+  stopMusicVideoJob(projectId: string, signal?: AbortSignal): Promise<MusicVideoProject> {
+    return this.request<MusicVideoProject>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/stop`, { body: {}, signal });
+  }
+
+  /** The release-pack zip (free): the cut, the release outputs, keyframes and a shot list. */
+  exportMusicVideoProject(projectId: string, signal?: AbortSignal): Promise<MusicVideoExport> {
+    return this.request<MusicVideoExport>('POST', `/music-video-projects/${encodeURIComponent(projectId)}/export`, { body: { kind: 'pack' }, signal });
   }
 
   // ── Coloring books ────────────────────────────────────────────────────────
@@ -5996,6 +7032,16 @@ export type GenfireClient = GenFireClient;
 export type GenfireClientConfig = GenFireClientConfig;
 
 // ── Run lifecycle + exports (WS5) ───────────────────────────────────────────
+
+/**
+ * The caller's key, or a fresh one unless the caller already set an
+ * `Idempotency-Key` header (theirs wins).
+ */
+function keyUnlessInHeaders(options: RequestOptions): string | undefined {
+  if (options.idempotencyKey) return options.idempotencyKey;
+  const inHeaders = Object.keys(options.headers || {}).some((h) => h.toLowerCase() === 'idempotency-key');
+  return inHeaders ? undefined : newIdempotencyKey();
+}
 
 /** A fresh Idempotency-Key for calls that need one (exports are free, so a new key per call is safe). */
 function newIdempotencyKey(): string {
