@@ -42,7 +42,9 @@ export type GenFireScope =
   | 'tasks:read'
   | 'tasks:write'
   | 'agent:read'
-  | 'agent:write';
+  | 'agent:write'
+  | 'shopify:read'
+  | 'shopify:write';
 
 export type RunStatus = 'queued' | 'processing' | 'completed' | 'failed';
 export type BatchStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'partial';
@@ -7020,6 +7022,105 @@ export class GenFireClient {
       signal
     });
   }
+
+  // ── Shopify (/v1/shopify; 503 `shopify_unavailable` until it is enabled for the account) ──
+  //
+  // The merchant's connected store. Reading and proposing change nothing in
+  // the store: a proposal is a DRAFT plan with a quote and an `approve_url`.
+  // Approving (and releasing a held plan) publishes to the live store, so it
+  // takes an API key the merchant created. An OAuth access token is refused
+  // with 403 `shopify_approval_required`; `error.payload.approve_url` is the
+  // Genfire page where the merchant approves it. Images are what cost credits:
+  // quoted on the plan, charged only after approval.
+
+  /** Your connected Shopify stores. Scope `shopify:read`. */
+  listShopifyStores(signal?: AbortSignal): Promise<ListResponse<ShopifyStore>> {
+    return this.request<ListResponse<ShopifyStore>>('GET', '/shopify/stores', { signal });
+  }
+
+  /** Search a store's imported catalog by title (`limit` 1-50, default 20). Use the ids in a plan or campaign. */
+  searchShopifyProducts(shopId: string, params: SearchShopifyProductsParams = {}, signal?: AbortSignal): Promise<ShopifyProductList> {
+    return this.request<ShopifyProductList>('GET', `/shopify/stores/${encodeURIComponent(shopId)}/products`, {
+      query: { query: params.query, limit: params.limit, in_stock_only: params.in_stock_only ? 'true' : undefined },
+      signal
+    });
+  }
+
+  /** One imported product: copy, SEO fields, images and variants. */
+  getShopifyProduct(shopId: string, productId: string, signal?: AbortSignal): Promise<ShopifyProductDetail> {
+    return this.request<ShopifyProductDetail>('GET', `/shopify/stores/${encodeURIComponent(shopId)}/products/${encodeURIComponent(productId)}`, { signal });
+  }
+
+  /**
+   * Propose better listings (copy and/or new images) for 1-20 products. Free
+   * and rate limited (it writes copy with a model call per product); returns
+   * a draft plan with its quote and `approve_url`. Nothing changes in the store
+   * until the plan is approved. Scope `shopify:write`.
+   */
+  proposeShopifyPlan(shopId: string, input: ProposeShopifyPlanRequest, signal?: AbortSignal): Promise<ShopifyPlanProposal> {
+    return this.request<ShopifyPlanProposal>('POST', `/shopify/stores/${encodeURIComponent(shopId)}/plans`, { body: input, signal });
+  }
+
+  /**
+   * Propose a whole promotion as ONE draft plan: listing improvements and
+   * images for the promoted products, the discount code, and the social posts
+   * that carry it. Same rules as {@link proposeShopifyPlan}.
+   */
+  proposeShopifyCampaign(shopId: string, input: ProposeShopifyCampaignRequest, signal?: AbortSignal): Promise<ShopifyPlanProposal> {
+    return this.request<ShopifyPlanProposal>('POST', `/shopify/stores/${encodeURIComponent(shopId)}/campaigns`, { body: input, signal });
+  }
+
+  /** Your plans for a store, newest first (`limit` 1-50, default 20). */
+  listShopifyPlans(shopId: string, params: { limit?: number } = {}, signal?: AbortSignal): Promise<ListResponse<ShopifyPlan>> {
+    return this.request<ListResponse<ShopifyPlan>>('GET', `/shopify/stores/${encodeURIComponent(shopId)}/plans`, {
+      query: { limit: params.limit },
+      signal
+    });
+  }
+
+  /** The store's campaigns: window, discount code and where they posted. */
+  listShopifyCampaigns(shopId: string, signal?: AbortSignal): Promise<ListResponse<ShopifyCampaign>> {
+    return this.request<ListResponse<ShopifyCampaign>>('GET', `/shopify/stores/${encodeURIComponent(shopId)}/campaigns`, { signal });
+  }
+
+  /** Where a plan stands: steps, per-product outcomes, credits and the campaign. */
+  getShopifyPlan(planId: string, signal?: AbortSignal): Promise<ShopifyPlan> {
+    return this.request<ShopifyPlan>('GET', `/shopify/plans/${encodeURIComponent(planId)}`, { signal });
+  }
+
+  /**
+   * Approve a draft plan and start it (202). Publishes to the live store, so
+   * only an API KEY may call it: an OAuth token gets 403
+   * `shopify_approval_required` with `error.payload.approve_url` for the
+   * merchant. A plan that posts to social also needs `social:write`.
+   */
+  approveShopifyPlan(planId: string, signal?: AbortSignal): Promise<ShopifyPlanActionResult> {
+    return this.request<ShopifyPlanActionResult>('POST', `/shopify/plans/${encodeURIComponent(planId)}/approve`, { body: {}, signal });
+  }
+
+  /**
+   * Publish a finished plan that was held for review (a store's first plan is).
+   * Same API-key-only rule as {@link approveShopifyPlan}. `queued: false` when
+   * it was already released; 409 `shopify_plan_not_held` when nothing is held.
+   */
+  releaseShopifyPlan(planId: string, signal?: AbortSignal): Promise<ShopifyPlanActionResult> {
+    return this.request<ShopifyPlanActionResult>('POST', `/shopify/plans/${encodeURIComponent(planId)}/release`, { body: {}, signal });
+  }
+
+  /**
+   * Start an approved plan that has not started, or retry the steps whose
+   * images were still generating (202, `queued: true`). Never runs a draft,
+   * never re-runs finished steps, never charges twice; `queued: false` when
+   * there is nothing to do. Any credential may call it.
+   */
+  runShopifyPlan(planId: string, signal?: AbortSignal): Promise<ShopifyPlanActionResult> {
+    return this.request<ShopifyPlanActionResult>('POST', `/shopify/plans/${encodeURIComponent(planId)}/run`, { body: {}, signal });
+  }
+
+  /** Discard a draft plan (`POST /shopify/plans/{id}/cancel`). Nothing was changed or charged. */
+  discardShopifyPlan(planId: string, signal?: AbortSignal): Promise<ShopifyPlan> {
+    return this.request<ShopifyPlan>('POST', `/shopify/plans/${encodeURIComponent(planId)}/cancel`, { body: {}, signal });
+  }
 }
 
 /**
@@ -7088,6 +7189,189 @@ export interface ExportFormat {
   content_type: string;
   source: string;
   credits: number;
+}
+
+// ── Shopify (/v1/shopify; 503 `shopify_unavailable` until it is enabled for the account) ──
+
+export type ShopifyPlanStatus = 'draft' | 'approved' | 'executing' | 'completed' | 'failed' | 'cancelled';
+export type ShopifyCampaignStatus = 'draft' | 'scheduled' | 'live' | 'ended' | 'cancelled';
+export type ShopifyStepOutcome = 'published' | 'held' | 'skipped' | 'conflict' | 'failed';
+
+export interface ShopifyStore {
+  object: 'shopify_store';
+  shop_id: string;
+  shop_domain: string;
+  status: string;
+  /** The store must be reconnected in Genfire before anything can run against it. */
+  needs_reconnect: boolean;
+  last_sync_at: string | null;
+}
+
+export interface SearchShopifyProductsParams {
+  /** Match product titles containing this. */
+  query?: string;
+  /** 1-50, default 20. */
+  limit?: number;
+  /** Only products that can be sold now. */
+  in_stock_only?: boolean;
+}
+
+export interface ShopifyProductRow {
+  object: 'shopify_product';
+  product_id: string;
+  title: string;
+  status: string;
+  product_type: string | null;
+  total_inventory: number | null;
+  /** The first variant's price. */
+  price: string | null;
+  image_url: string | null;
+}
+
+export interface ShopifyProductList {
+  object: 'list';
+  data: ShopifyProductRow[];
+  has_more: boolean;
+}
+
+export interface ShopifyProductDetail extends ShopifyProductRow {
+  description_html: string | null;
+  vendor: string | null;
+  tags: string[];
+  seo_title: string | null;
+  seo_description: string | null;
+  images: Array<{ url: string; alt: string | null }>;
+  variants: Array<{ title: string; sku: string | null; price: string | null; available: boolean; inventory: number | null }>;
+  updated_at: string | null;
+}
+
+export interface ProposeShopifyPlanRequest {
+  /** 1-20 product ids from the imported catalog. */
+  product_ids: string[];
+  /** Direction for the copy and the images. */
+  instruction?: string;
+  /** New images per product, 0-4 (default 0). Images are what cost credits. */
+  images_per_product?: number;
+  /** `false` = images only; the listing text stays as it is. Default true. */
+  improve_copy?: boolean;
+}
+
+export interface ProposeShopifyCampaignRequest {
+  name: string;
+  /** Products to promote (and improve, unless `improve_copy: false` and no images). */
+  product_ids?: string[];
+  /** Whole-number percent off, 1-100. */
+  discount_percent?: number;
+  /** The discount applies to every product in the store. */
+  store_wide?: boolean;
+  /** ISO 8601. */
+  starts_at?: string;
+  /** ISO 8601. */
+  ends_at?: string;
+  applies_once_per_customer?: boolean;
+  /** Default true. */
+  improve_copy?: boolean;
+  /** 0-4 per promoted product. */
+  images_per_product?: number;
+  instruction?: string;
+  /** Connected social accounts: `"platform:accountId"` or a bare platform (`"instagram"`). */
+  post_to?: string[];
+  /** The discount code is added to it. */
+  caption?: string;
+  /** ISO 8601; default: when the promotion starts. */
+  scheduled_at?: string;
+  /** Genfire-hosted images to post besides the generated ones. */
+  extra_image_urls?: string[];
+}
+
+/** What proposeShopifyPlan / proposeShopifyCampaign return (201): a DRAFT plan and its quote. */
+export interface ShopifyPlanProposal {
+  object: 'shopify_plan';
+  plan_id: string;
+  status: ShopifyPlanStatus;
+  /** A store's first plan: everything is generated and charged, nothing publishes until it is released. */
+  hold_for_review: boolean;
+  products: Array<{ product_id: string; title: string; changed_fields: string[]; images: number; rationale: string }>;
+  /** Images the plan will generate after approval. */
+  images: number;
+  estimated_credits: number;
+  /** Hard ceiling: the plan never spends more. */
+  credit_ceiling: number;
+  campaign?: {
+    name: string;
+    starts_at: string;
+    ends_at: string | null;
+    discount: { percentage: number; code: string; applies_to: string } | null;
+    posts: { accounts: string[]; caption: string; scheduled_at: string } | null;
+  };
+  /** Requested ids that are not in the imported catalog. */
+  skipped_unknown_ids?: string[];
+  notes?: string[];
+  /** Where the merchant reviews and approves the plan in Genfire. */
+  approve_url: string;
+}
+
+export interface ShopifyStepResult {
+  product_id: string;
+  outcome: ShopifyStepOutcome;
+  published_fields: string[];
+  /** Generated image URLs (what a held step publishes on release). */
+  images?: string[];
+  images_attached: number;
+  error?: string;
+}
+
+/** Where a plan stands (getShopifyPlan, listShopifyPlans, discardShopifyPlan). */
+export interface ShopifyPlan {
+  object: 'shopify_plan';
+  plan_id: string;
+  status: ShopifyPlanStatus;
+  hold_for_review: boolean;
+  released: boolean;
+  steps_total: number;
+  steps_done: number;
+  published: number;
+  held_for_review: number;
+  conflicts: number;
+  failed: number;
+  credits_spent: number;
+  credit_ceiling: number;
+  error?: string;
+  results: ShopifyStepResult[];
+  campaign?: {
+    name: string;
+    campaign_id: string | null;
+    discount_code: string | null;
+    discount_created: boolean;
+    outcome: {
+      status: 'done' | 'partial' | 'failed' | 'waiting';
+      posts: Array<{ account: string; post_id: string; scheduled_at: string }>;
+      skipped: Array<{ account: string; reason: string }>;
+      error?: string;
+    } | null;
+  };
+  /** Set while the plan is a draft. */
+  approve_url: string | null;
+  created_at: string;
+}
+
+/** approveShopifyPlan / releaseShopifyPlan / runShopifyPlan: the plan, and whether a run was queued. */
+export interface ShopifyPlanActionResult extends ShopifyPlan {
+  queued: boolean;
+}
+
+export interface ShopifyCampaign {
+  object: 'shopify_campaign';
+  campaign_id: string;
+  name: string;
+  status: ShopifyCampaignStatus;
+  starts_at: string;
+  ends_at: string | null;
+  /** How many products it promotes. */
+  products: number;
+  discount: { code: string; percentage: number } | null;
+  posted_to: string[];
+  plan_id: string | null;
 }
 
 export * from './webhooks.js';
