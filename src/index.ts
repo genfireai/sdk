@@ -269,6 +269,8 @@ export interface EstimateCostRequest {
   reference_audio_urls?: string[];
   reference_video_trims?: Array<{ index: number; start: number; end: number }>;
   task?: 'reference' | 'editing' | 'extension';
+  /** Alibaba Happy Wan: send what the generation will send (see CreateVideoGenerationRequest.mode). */
+  mode?: string;
   /** Seedance 2.5 draft: prices the 480p preview (see CreateVideoGenerationRequest.draft). */
   draft?: boolean;
   /** Genjudo: send what the generation will send (see CreateVideoGenerationRequest.keep_source_audio). */
@@ -950,7 +952,7 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * is); otherwise 5 s.
    */
   duration?: number;
-  /** Output resolution (e.g. '480p', '720p', '1080p', '4k'). Supported values and pricing are per-model — see `resolutions` in the model's `limits` from `listModels()`. Higher resolutions cost more credits. */
+  /** Output resolution (e.g. '480p', '720p', '1080p', '4k'). Supported values and pricing are per-model — see `resolutions` in the model's `limits` from `listModels()`. Higher resolutions cost more credits. The `video.happy_wan*` models render 480p / 720p / 1080p, default 720p (2k / 4k run at 1080p). */
   resolution?: string;
   image_url?: string;
   /**
@@ -962,15 +964,17 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * except Kling 4.0 (`video.kling_v4`, not Flash), which also takes it beside
    * `reference_image_urls` / `reference_video_urls` / `elements` with or
    * without a start frame (each frame counts toward its 10 images; frames that
-   * push a full pool over leave the last reference images out).
+   * push a full pool over leave the last reference images out) — and Alibaba
+   * Happy Wan (`video.happy_wan`), where a last frame ALONE is image-to-video
+   * and beside references it rides as the next reference image.
    */
   end_image_url?: string;
   /**
    * Reference images for reference-to-video mode. The cap is per model
    * (`limits.max_reference_images` in `listModels()`): up to 9 on most models,
-   * 30 on `video.seedance_2_5`, 10 on `video.seedance_2_5_flash`, the `video.wan_3*` tiers and both Gemini
+   * 50 on the `video.happy_wan*` models, 30 on `video.seedance_2_5`, 10 on `video.seedance_2_5_flash`, the `video.wan_3*` tiers and both Gemini
    * Omni Flash tiers. Cite them in the prompt as `Image 1`, `Image 2`, …
-   * (Hailuo 03, Wan 3.0) or `@Image1`, `@Image2`, … (Seedance). On
+   * (Hailuo 03, Wan 3.0, Happy Wan) or `@Image1`, `@Image2`, … (Seedance). On
    * `video.seedance_2_5` / `video.seedance_2_5_flash` an `image_url` sent alongside any reference media is
    * not animated as a start frame: it is appended after these images as the
    * next `@ImageN` (a 400 only when the image pool is already full) — send
@@ -996,8 +1000,11 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    *   `editing` / `extension` take EXACTLY one clip, and an edit clip must
    *   run at least 4 s;
    * - up to 5 on `video.seedance_2_5_flash`, under the same 2.5 rules;
-   * - up to 5 on `video.wan_3` / `video.wan_3_prime` (15 s total).
-   * Cite them as `Video 1`, `Video 2`, … (Hailuo 03, Wan 3.0) or `@Video1`,
+   * - up to 5 on `video.wan_3` / `video.wan_3_prime` (15 s total);
+   * - up to 10 on `video.happy_wan` / `video.happy_wan_prime` (2–45 s each,
+   *   45 s total — a longer pool is cut to fit); up to 9 beside the source on
+   *   their `_edit` / `_extend` ids, cited from `Video 2`.
+   * Cite them as `Video 1`, `Video 2`, … (Hailuo 03, Wan 3.0, Happy Wan) or `@Video1`,
    * `@Video2`, … (Seedance).
    */
   reference_video_urls?: string[];
@@ -1019,7 +1026,8 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * models (2–15 s each); up to 10 on `video.seedance_2_5` (2–30 s each,
    * ≤ 15 MB each, 30 s combined); up to 5 on `video.seedance_2_5_flash`
    * (same rules); up to 5 on `video.wan_3` /
-   * `video.wan_3_prime` (15 s total). Cite them in the prompt as `Audio 1`, …
+   * `video.wan_3_prime` (15 s total); up to 10 on the `video.happy_wan*`
+   * models (where an Edit / Extend source counts as the visual reference). Cite them in the prompt as `Audio 1`, …
    * (Hailuo 03, Wan 3.0) or `@Audio1`, … (Seedance). This is how an on-camera
    * character gets a consistent voice — e.g. "the woman in Image 1 speaks with
    * the voice in Audio 1". Cannot be the only reference: pair it with at least
@@ -1070,6 +1078,16 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * {@link GenFireClient.listGenjudoPresets}.
    */
   task?: 'reference' | 'editing' | 'extension';
+  /**
+   * Alibaba Happy Wan only — Higgsfield's grammar, one id plus a mode. On
+   * `video.happy_wan` / `video.happy_wan_prime`: `'generate'` (the default —
+   * text / image / references, the mode following the media),
+   * `'video_edit'` or `'video_extend'` with `source_video_url`, which run
+   * that tier's Edit / Extend exactly as `video.happy_wan[_prime]_edit` /
+   * `_extend` would. An unknown value keeps the main row (never a 400); an
+   * explicit `_edit` / `_extend` id wins. Ignored by every other model.
+   */
+  mode?: 'generate' | 'video_edit' | 'video_extend' | (string & {});
   /**
    * GENFIRE GENJUDO — keep the CLIP'S OWN SOUND. `video.seedance_2_5` (or
    * `video.seedance_2_5_flash`) with a
@@ -1145,6 +1163,16 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * source's length unless `duration` is sent, the source counts as input
    * seconds, and a `reference_video_trims` entry keyed by the source's `url`
    * picks its window.
+   * REQUIRED on Alibaba Happy Wan Edit (`video.happy_wan_edit` /
+   * `video.happy_wan_prime_edit`, or `mode: 'video_edit'`: `prompt`
+   * required, the output runs the source's length — no `duration` /
+   * `aspect_ratio`) and Extend (`video.happy_wan_extend` /
+   * `video.happy_wan_prime_extend`, or `mode: 'video_extend'`: `duration` is
+   * the NEW segment, 2–45 s, and only that segment comes back). Prime is the
+   * higher-fidelity tier, with the same inputs. The source is
+   * `Video 1` and shares the 45 s clip pool; `video_trim_start` /
+   * `video_trim_duration` (or a `reference_video_trims` entry keyed by its
+   * `url`) window it; every input clip's seconds bill on top of the output.
    */
   source_video_url?: string;
   /**
