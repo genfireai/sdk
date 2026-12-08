@@ -268,7 +268,8 @@ export interface EstimateCostRequest {
   reference_video_urls?: string[];
   reference_audio_urls?: string[];
   reference_video_trims?: Array<{ index: number; start: number; end: number }>;
-  task?: 'reference' | 'editing' | 'extension';
+  /** A Genjudo video task, or a Nano Banana 3 perception map (see CreateImageGenerationRequest.task). */
+  task?: 'reference' | 'editing' | 'extension' | NanoBanana3PerceptionTask;
   /** Alibaba Happy Wan: send what the generation will send (see CreateVideoGenerationRequest.mode). */
   mode?: string;
   /** Seedance 2.5 draft: prices the 480p preview (see CreateVideoGenerationRequest.draft). */
@@ -304,10 +305,26 @@ export interface EstimateCostRequest {
   last_frame_url?: string;
   // Image
   quality?: string;
-  /** GPT Image 2.6: `gif` / `svg` price differently from `png` (see CreateImageGenerationRequest). Seedream 5.5's `jpeg` prices as `png`. */
-  output_format?: 'png' | 'gif' | 'svg' | 'jpeg';
+  /**
+   * GPT Image 2.6: `gif` / `svg` price differently from `png` (see
+   * CreateImageGenerationRequest). Seedream 5.5's `jpeg` prices as `png`.
+   * Nano Banana 3's `svg` is its flat-priced layered SVG.
+   */
+  output_format?: 'png' | 'gif' | 'svg' | 'jpeg' | 'webp';
   /** GPT Image 2.6 GIF: frames asked (a GIF bills by the frames sent, at most 12). */
   frame_count?: number;
+  /**
+   * Nano Banana 3 price inputs — send exactly what the generation will send,
+   * or the quote is not spendable on it: a `video_url` runs (and bills)
+   * video-to-image, and each layer / object is a billed output.
+   */
+  video_url?: string;
+  layers?: string[];
+  num_layers?: number;
+  objects?: string[];
+  marked_image_url?: string;
+  /** `POST /images/upscale`'s source, so a Nano Banana 3 upscale quote mirrors that body. */
+  source_image_url?: string;
   /** Edit sources, as the generation sends them — their presence (and on some models their number) moves the price. */
   image_urls?: string[];
   /** Kling Image 4.0 (`image.kling_image_v4`): a series bills its image count (see CreateImageGenerationRequest.series). */
@@ -568,12 +585,46 @@ export interface InfluencerMention {
   influencer_id: string;
 }
 
+/** The map `image.nano_banana_3_perception` makes (its `task`). */
+export type NanoBanana3PerceptionTask = 'metric_depth' | 'surface_normals' | 'instance_segmentation';
+
+/**
+ * Nano Banana 3's public model ids. `generate` also edits (images on it run
+ * the edit endpoint), renders the layered SVG with `output_format: 'svg'` and
+ * video-to-image with a `video_url`; the others are its dedicated endpoints.
+ */
+export const NANO_BANANA_3_MODELS = {
+  generate: 'image.nano_banana_3',
+  svg: 'image.nano_banana_3_svg',
+  upscale: 'image.nano_banana_3_upscale',
+  layers: 'image.nano_banana_3_layers',
+  segment: 'image.nano_banana_3_segment',
+  perception: 'image.nano_banana_3_perception',
+  videoToImage: 'image.nano_banana_3_video_to_image',
+} as const;
+
 export interface CreateImageGenerationRequest extends TeamBillable, ProjectFileable, Quotable {
+  /**
+   * What to make or change. May be `''` on the Nano Banana 3 utilities
+   * (`image.nano_banana_3_layers` / `_segment` / `_perception` / `_upscale`),
+   * which work on `image_url` / `image_urls` and only take it as steering.
+   */
   prompt: string;
   /**
    * Image model alias (`listModels()`); omitted, the catalog default. E.g.
    * `image.kling_image_v4` — Kling Image 4.0: up to 8K, a coherent `series`,
    * and edits steered by `image_urls` + `elements`.
+   *
+   * `image.nano_banana_3` — Nano Banana 3: up to 8K, `background`, a masked
+   * edit, a layered SVG (`output_format: 'svg'`, also `image.nano_banana_3_svg`)
+   * or an image made from a video (`video_url`, also
+   * `image.nano_banana_3_video_to_image`). Its utilities work on a picture:
+   * `image.nano_banana_3_layers` (3–6 full-canvas PNG layers, index 0 the
+   * clean background), `image.nano_banana_3_segment` (transparent cutouts),
+   * `image.nano_banana_3_perception` (a depth / normals / instance map) and
+   * `image.nano_banana_3_upscale` (1–14 images to 2K / 4K / 8K, one output
+   * each). Every one is priced per output and tier — quote it with
+   * `estimateCost`.
    */
   model?: string;
   /**
@@ -652,8 +703,10 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
    * `image.minimax_h3_image` / `image.minimax_h3_image_highspeed` accept
    * 1K | 2K | 4K (default 2K); 1K and 2K cost the same, 4K costs more.
    * `image.kling_image_v4` accepts 2K | 4K | 8K (default 2K; 1K renders 2K),
-   * priced per tier — quote it with `estimateCost`. 8K is Kling Image's
-   * alone (each model's set is `limits.resolutions` in `listModels()`).
+   * priced per tier — quote it with `estimateCost`. `image.nano_banana_3`
+   * accepts 1K | 2K | 4K | 8K (default 1K; 2K on its layers / segment /
+   * perception ids; its upscale takes 2K | 4K | 8K, default 2K), priced per
+   * tier. Each model's set is `limits.resolutions` in `listModels()`.
    */
   resolution?: '1K' | '1.5K' | '2K' | '3K' | '4K' | '8K';
   /**
@@ -674,9 +727,11 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
    * with source images renders the edit, then vectorizes it (billed as the
    * edit plus the vectorizer). jpeg / webp run as png; other models ignore it.
    * `image.seedream_v55` reads `png` (default) or `jpeg` (same price; with
-   * `background: 'transparent'` it saves png).
+   * `background: 'transparent'` it saves png). `image.nano_banana_3` reads
+   * `png` (default) | `jpeg` | `webp`, or `svg` — ONE layered, editable SVG
+   * plus a PNG preview, at a flat price (`count` folds to 1).
    */
-  output_format?: 'png' | 'gif' | 'svg' | 'jpeg';
+  output_format?: 'png' | 'gif' | 'svg' | 'jpeg' | 'webp';
   /** GPT Image 2.6 GIF only: frames, 2–16 asked (default 9). At most 12 fit fal's pixel budget, so 13–16 are sent and billed as 12. */
   frame_count?: number;
   /** GPT Image 2.6 GIF only: milliseconds per frame, 20–2000 on a 10 ms grid (default 200). */
@@ -697,14 +752,51 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
    */
   markup_image_url?: string;
   /**
-   * Seedream 5.5 (`image.seedream_v55`) and Ideogram 4.6
-   * (`image.ideogram_v4_6`) only. `transparent` returns a PNG with an alpha
+   * Seedream 5.5 (`image.seedream_v55`), Ideogram 4.6
+   * (`image.ideogram_v4_6`) and Nano Banana 3 (`image.nano_banana_3`) only.
+   * `transparent` returns a PNG with an alpha
    * channel (logos, stickers, cut-outs); `opaque` always fills the
    * background; `auto` (default) lets the model decide. Same price; other
    * models ignore it, and so does an Ideogram 4.6 Precise Edit
    * (`edit_precision: 'high'`). The run output echoes it.
    */
   background?: 'auto' | 'transparent' | 'opaque';
+  /**
+   * Masked inpaint: a black-and-white mask the size of the source — white is
+   * repainted, black kept. Needs `image_url`; only models with
+   * `capabilities.masked_inpaint` read it (`image.nano_banana_3` among them),
+   * the rest return 400 `model_lacks_mask_support`.
+   */
+  mask_url?: string;
+  /**
+   * `image.nano_banana_3` (or `image.nano_banana_3_video_to_image`): make the
+   * image from this video — a file up to 15 MB or a YouTube link;
+   * `image_urls` add references. Changes the price (quote it).
+   */
+  video_url?: string;
+  /**
+   * `image.nano_banana_3_layers` only: 3–6 ordered layer descriptions, the
+   * first the clean background, split from `image_url`. Each layer is a
+   * billed output; fewer than 3 usable fall back to `num_layers`, more than 6
+   * keep the first 6.
+   */
+  layers?: string[];
+  /** `image.nano_banana_3_layers` without `layers`: 3–6 (default 4; clamped). */
+  num_layers?: number;
+  /**
+   * `image.nano_banana_3_segment` only: things to cut out of `image_url`,
+   * one transparent PNG each, each billed. Up to 10 (more are left out).
+   * One of `objects` / `marked_image_url` / `prompt` names the target.
+   */
+  objects?: string[];
+  /** `image.nano_banana_3_segment`: `original` (default) keeps each cutout in place on the full canvas; `centered` centers it. */
+  placement?: 'original' | 'centered';
+  /** `image.nano_banana_3_segment`: a copy of `image_url` with a red box or arrow on what to cut out. */
+  marked_image_url?: string;
+  /** `image.nano_banana_3_perception`: the map made from `image_url` (default `metric_depth`). */
+  task?: NanoBanana3PerceptionTask;
+  /** `image.nano_banana_3_perception` with `task: 'instance_segmentation'`: the category to map, e.g. `'people'`. */
+  target?: string;
   /**
    * Optional `[{ handle, influencer_id }]`. When supplied, the model auto-switches
    * to its edit variant and the influencer's reference photos are injected as
@@ -3582,8 +3674,17 @@ export interface Create3dModelRequest extends TeamBillable, Quotable {
 export interface UpscaleImageRequest extends TeamBillable, Quotable {
   /** https URL of the image to upscale. Required. */
   source_image_url: string;
-  /** 2 or 4. Default 2. */
+  /**
+   * Omitted: Topaz, by `scale_factor`. `image.nano_banana_3_upscale`: Nano
+   * Banana 3 to a target `resolution`, priced per tier (quote it with
+   * `estimateCost`). For several images in one run, use
+   * `createImageGeneration` with that model and `image_urls` (1–14).
+   */
+  model?: 'image.nano_banana_3_upscale' | (string & {});
+  /** Topaz: 2 or 4. Default 2. */
   scale_factor?: 2 | 4;
+  /** `image.nano_banana_3_upscale` only: the target tier, default `2K` (8K wants a source of 2K or more). */
+  resolution?: '2K' | '4K' | '8K';
 }
 
 export interface UpscaleVideoRequest extends TeamBillable, Quotable {
