@@ -3295,6 +3295,55 @@ export interface TranscriptionOutput {
   entities?: unknown[] | null;
 }
 
+/** `POST /videos/analyses` — scene-by-scene analysis of what a video SHOWS and SOUNDS like, or of an audio recording. */
+export interface CreateVideoAnalysisRequest extends TeamBillable {
+  /** The video to watch and listen to. Provide exactly one of video_url / youtube_url / audio_url. A file with no picture is listened to as audio. */
+  video_url?: string;
+  /** A YouTube link (YouTube hosts only). */
+  youtube_url?: string;
+  /** An audio recording to listen to, any length (past 19 minutes it is heard in parts and stitched back together). */
+  audio_url?: string;
+  /** `deep` (default, the full read) or `glance` (a quick, cheaper pass for triage). Any other value is read as `deep`. */
+  mode?: 'deep' | 'glance' | (string & {});
+  /** Something specific to answer about the media; the answer is in `output.answer`. Free; trimmed past 4,000 characters. */
+  question?: string;
+  /** `summary`, `scenes` (default on deep) or `shot-list`. Defaults to `summary` on a glance. */
+  depth?: 'summary' | 'scenes' | 'shot-list';
+}
+
+/** One scene (or, for audio, one segment) of a completed analysis. */
+export interface VideoAnalysisScene {
+  index: number;
+  start_seconds: number;
+  end_seconds: number;
+  description: string;
+  shot_type: string | null;
+  subjects: string[];
+  on_screen_text: string | null;
+  camera: string | null;
+  /** What is HEARD in this span: dialogue quoted, music, sound effects. Null when silent or on the `frames` engine. */
+  audio: string | null;
+}
+
+/** Shape of `run.output` for a completed video/audio analysis run. */
+export interface VideoAnalysisOutput {
+  duration_seconds: number | null;
+  /** Frames read on the `frames` engine; null on `gpt-6.3-astra`, which picks its own reads. */
+  frames_analyzed: number | null;
+  summary: string;
+  scenes: VideoAnalysisScene[];
+  hooks_and_beats: string[];
+  /** The question asked and its answer; both null when none was asked. */
+  question: string | null;
+  answer: string | null;
+  mode: 'deep' | 'glance';
+  media_kind: 'video' | 'audio';
+  has_audio: boolean;
+  /** `gpt-6.3-astra` watched and listened; `frames` is the still-frames fallback, which cannot hear. */
+  engine: 'gpt-6.3-astra' | 'frames';
+  source: { kind: 'url' | 'youtube'; title: string | null };
+}
+
 export interface ExtractProductRequest {
   url: string;
 }
@@ -5833,6 +5882,22 @@ export class GenFireClient {
    */
   createTranscription(input: CreateTranscriptionRequest, options: RequestOptions = {}): Promise<Run> {
     return this.request<Run>('POST', '/audio/transcriptions', {
+      body: input,
+      idempotencyKey: options.idempotencyKey,
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /**
+   * Analyse a video scene by scene — the model watches it and hears its sound —
+   * or listen to an audio recording, and optionally answer a `question` about
+   * it. Billed by mode (deep or glance) for the first 10 minutes, plus a
+   * surcharge per started 10 minutes past that. Async — returns a Run; poll it
+   * until completed, then read `run.output` (see {@link VideoAnalysisOutput}).
+   */
+  createVideoAnalysis(input: CreateVideoAnalysisRequest, options: RequestOptions = {}): Promise<Run> {
+    return this.request<Run>('POST', '/videos/analyses', {
       body: input,
       idempotencyKey: options.idempotencyKey,
       signal: options.signal,
