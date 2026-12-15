@@ -80,6 +80,16 @@ const finalRun = await client.waitForRun(queuedRun.id, {
 console.log(finalRun.status, finalRun.output);
 ```
 
+Or submit and wait in one call. `generateVideo` resolves with the final run (`completed` or `failed`; check `status`) and waits up to 30 minutes by default. Reuse the same `idempotencyKey` when you retry after a timeout: you get the run already started, not a second bill.
+
+```ts
+const run = await client.generateVideo(
+  { prompt: 'A barista slides a latte across a sunlit counter', model: 'video.happy_wan', duration: 10, resolution: '720p' },
+  { idempotencyKey: 'brief-042-shot-1' }
+);
+if (run.status === 'completed') console.log(run.output?.video_url);
+```
+
 ## Workflows
 
 ```ts

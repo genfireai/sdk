@@ -3434,6 +3434,12 @@ export interface WaitForRunOptions {
   signal?: AbortSignal;
 }
 
+/** {@link GenFireClient.generateVideo}: the create call's key and headers, plus the wait. */
+export interface GenerateAndWaitOptions extends WaitForRunOptions {
+  idempotencyKey?: string;
+  headers?: Record<string, string>;
+}
+
 export interface WaitForBatchOptions {
   intervalMs?: number;
   timeoutMs?: number;
@@ -5595,6 +5601,32 @@ export class GenFireClient {
       idempotencyKey: options.idempotencyKey,
       signal: options.signal,
       headers: options.headers
+    });
+  }
+
+  /**
+   * Submit a video and wait for it in one call ({@link createVideoGeneration},
+   * then {@link waitForRun}). Resolves with the final run: `completed` with
+   * `output.video_url`, or `failed` with `error` (check `status`). Throws if
+   * the run is still going after `timeoutMs`.
+   *
+   * Pass your own `idempotencyKey` and reuse it when you retry after a
+   * timeout or a dropped connection: the same key with the same input returns
+   * the run already started instead of billing a second one. Omitted, a fresh
+   * key is minted. Renders can take many minutes, so the wait defaults to 30
+   * minutes, polling every 10 seconds.
+   */
+  async generateVideo(input: CreateVideoGenerationRequest, options: GenerateAndWaitOptions = {}): Promise<Run> {
+    const run = await this.createVideoGeneration(input, {
+      idempotencyKey: options.idempotencyKey || newIdempotencyKey(),
+      signal: options.signal,
+      headers: options.headers
+    });
+    if (run.status === 'completed' || run.status === 'failed') return run;
+    return this.waitForRun(run.id, {
+      intervalMs: options.intervalMs ?? 10_000,
+      timeoutMs: options.timeoutMs ?? 30 * 60 * 1000,
+      signal: options.signal
     });
   }
 
