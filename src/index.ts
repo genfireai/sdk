@@ -1041,7 +1041,8 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * `aspect_ratio` omitted, `'auto'` or the clip's own ratio, it follows the
    * clip's own length —
    * whole seconds, rounded UP, 4–30 — billed on that length (as an edit
-   * is); otherwise 5 s.
+   * is); otherwise 5 s. Kling 4.5 Preview (`video.kling_v4_5`) takes 3–45
+   * whole seconds (out-of-range lengths are clamped).
    */
   duration?: number;
   /** Output resolution (e.g. '480p', '720p', '1080p', '4k'). Supported values and pricing are per-model — see `resolutions` in the model's `limits` from `listModels()`. Higher resolutions cost more credits. The `video.happy_wan*` models render 480p / 720p / 1080p, default 720p (2k / 4k run at 1080p). */
