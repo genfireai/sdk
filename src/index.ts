@@ -220,8 +220,9 @@ export interface ModelCapabilities {
    */
   bitrate_mode?: boolean;
   /**
-   * Seedance 2.5 draft: accepts `draft: true` (a 480p preview at the 480p
-   * price) whose 1080p or 4k final {@link GenFireClient.renderDraftFinal} renders.
+   * Draft mode: accepts `draft: true` (a 480p preview at the draft price)
+   * whose final {@link GenFireClient.renderDraftFinal} renders — Seedance 2.5
+   * (1080p or 4k) and Kling 4.5 Preview (`video.kling_v4_5`, 1080p only).
    * False on Seedance 2.5 Flash (`video.seedance_2_5_flash`).
    */
   draft?: boolean;
@@ -272,7 +273,7 @@ export interface EstimateCostRequest {
   task?: 'reference' | 'editing' | 'extension' | NanoBanana3PerceptionTask;
   /** Alibaba Happy Wan: send what the generation will send (see CreateVideoGenerationRequest.mode). */
   mode?: string;
-  /** Seedance 2.5 draft: prices the 480p preview (see CreateVideoGenerationRequest.draft). */
+  /** Seedance 2.5 / Kling 4.5 draft: prices the 480p preview (see CreateVideoGenerationRequest.draft). */
   draft?: boolean;
   /** Genjudo: send what the generation will send (see CreateVideoGenerationRequest.keep_source_audio). */
   keep_source_audio?: boolean;
@@ -365,12 +366,15 @@ export interface CostEstimate extends PriceQuote {
   breakdown: Record<string, unknown>;
 }
 
-/** What a Seedance 2.5 draft's final renders at. The API reads `2160p` as 4k and anything else as 1080p. */
+/**
+ * What a draft's final renders at. The API reads `2160p` as 4k and anything
+ * else as 1080p; a Kling 4.5 draft's final is always 1080p (a `4k` ask renders 1080p).
+ */
 export type DraftFinalResolution = '1080p' | '4k';
 
 /** Body of {@link GenFireClient.renderDraftFinal}. Everything else comes from the draft. */
 export interface RenderDraftFinalRequest extends ProjectFileable {
-  /** `1080p` (default) or `4k`. A 4k final costs what a direct 4k render of the draft's request costs. */
+  /** `1080p` (default) or `4k` (Seedance 2.5 only — Kling 4.5 finals are 1080p). A 4k final costs what a direct 4k render of the draft's request costs. */
   resolution?: DraftFinalResolution;
 }
 
@@ -1052,7 +1056,7 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * Last frame the clip lands on, paired with `image_url` for image-to-video:
    * the video interpolates from the start image to this one. Supported by every
    * model whose `capabilities.endFrame` is true in `listModels()` — the Seedance
-   * (2.0 all tiers, 2.5, 2.5 Flash), Kling V3/O3/2.6/4.0, and Hailuo 03 / Hailuo 02 Standard
+   * (2.0 all tiers, 2.5, 2.5 Flash), Kling V3/O3/2.6/4.0/4.5, and Hailuo 03 / Hailuo 02 Standard
    * families. Sending it to another model, or without `image_url`, is a 400 —
    * except Kling 4.0 (`video.kling_v4`, not Flash), which also takes it beside
    * `reference_image_urls` / `reference_video_urls` / `elements` with or
@@ -1211,14 +1215,18 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    */
   follow_source?: boolean;
   /**
-   * Seedance 2.5 DRAFT — `video.seedance_2_5` only (`capabilities.draft` in
-   * `listModels()`); any other model — `video.seedance_2_5_flash` included —
-   * is a 400 `unsupported_draft`. `true`
-   * renders a 480p PREVIEW billed at the 480p price (text-, image- and
-   * reference-to-video, `task` included); `resolution` is ignored. When it
-   * looks right, {@link GenFireClient.renderDraftFinal} with this run's id
-   * renders the SAME shot as a native 1080p (or 4k) video — for 7 days from
-   * the draft's creation, as many times as you like.
+   * DRAFT — `video.seedance_2_5` and `video.kling_v4_5` (Kling 4.5 Preview)
+   * only (`capabilities.draft` in `listModels()`); any other model —
+   * `video.seedance_2_5_flash` included — is a 400 `unsupported_draft`. `true`
+   * renders a 480p PREVIEW (`resolution` is ignored): Seedance 2.5 billed at
+   * the 480p price (text-, image- and reference-to-video, `task` included),
+   * Kling 4.5 on its own draft rate (`kling_v4_5_480p`; 5.25 credits/s by
+   * default vs 21 at 1080p). When it looks right,
+   * {@link GenFireClient.renderDraftFinal} with this run's id renders the SAME
+   * shot natively, at what a direct render of it costs — Seedance 2.5 in 1080p
+   * (or 4k) for 7 days from the draft's creation, Kling 4.5 in 1080p only for
+   * 14 days — as many times as you like. On Kling 4.5 `resolution: '480p'`
+   * without `draft` is NOT a draft: it renders (and bills) 1080p.
    */
   draft?: boolean;
   /**
@@ -5630,17 +5638,20 @@ export class GenFireClient {
     });
   }
 
-  // ── Seedance 2.5 draft → 1080p / 4k final ───────────────────────────────────
+  // ── Seedance 2.5 / Kling 4.5 draft → 1080p (Seedance also 4k) final ─────────
 
   /**
-   * Render the native 1080p — or, with `{ resolution: '4k' }`, 4k — FINAL of a
-   * Seedance 2.5 draft: a {@link createVideoGeneration} run made with
-   * `draft: true`. The SAME shot (prompt, references, duration, aspect ratio,
+   * Render the native 1080p — or, on a Seedance 2.5 draft with
+   * `{ resolution: '4k' }`, 4k — FINAL of a Seedance 2.5 or Kling 4.5 Preview
+   * draft: a {@link createVideoGeneration} run made with `draft: true` on
+   * `video.seedance_2_5` or `video.kling_v4_5` (Kling 4.5 finals are 1080p
+   * only). The SAME shot (prompt, frames / references, duration, aspect ratio,
    * seed, audio) is re-rendered as a NEW video run; poll it like any other.
    * Bills what a direct render of the draft's request at that resolution
    * costs — price it with {@link estimateDraftFinal} first —
    * and bills whoever paid for the draft (its team pool, or you). Only for a
-   * completed draft, within 7 days of its creation; repeatable.
+   * completed draft, within 7 days of its creation (Kling 4.5: 14 days);
+   * repeatable.
    *
    * `draftId` is the draft's run id (or its `output.video_id`). Pass your own
    * `idempotencyKey` to make a retry safe: without one, every call buys a final.
@@ -5664,8 +5675,9 @@ export class GenFireClient {
 
   /**
    * The exact credits {@link renderDraftFinal} will charge for this draft at
-   * `resolution` (1080p by default), and `expires_at` — after it the draft can
-   * no longer be finished. Creates nothing. The second argument is an
+   * `resolution` (1080p by default; a Kling 4.5 draft prices 1080p whatever is
+   * asked), and `expires_at` — after it the draft can no longer be finished
+   * (Seedance 2.5: 7 days; Kling 4.5: 14). Creates nothing. The second argument is an
    * AbortSignal (as before) or `{ resolution, signal }`.
    */
   estimateDraftFinal(draftId: string, signalOrOptions?: AbortSignal | EstimateDraftFinalOptions): Promise<DraftFinalEstimate> {
