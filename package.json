@@ -13,7 +13,7 @@
     "video-generation",
     "image-generation"
   ],
-  "homepage": "https://github.com/genfireai/sdk#readme",
+  "homepage": "https://www.genfire.ai/developers",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/genfireai/sdk.git"
