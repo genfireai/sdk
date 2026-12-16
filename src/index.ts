@@ -275,6 +275,8 @@ export interface EstimateCostRequest {
   mode?: string;
   /** Seedance 2.5 / Kling 4.5 draft: prices the 480p preview (see CreateVideoGenerationRequest.draft). */
   draft?: boolean;
+  /** Happy Wan Prime 4K HDR: send what the generation will send (see CreateVideoGenerationRequest.hdr). */
+  hdr?: boolean;
   /** Genjudo: send what the generation will send (see CreateVideoGenerationRequest.keep_source_audio). */
   keep_source_audio?: boolean;
   /** Genjudo "Match the clip" (see CreateVideoGenerationRequest.follow_source). */
@@ -1028,7 +1030,15 @@ export interface PublishGameResponse {
   is_public: boolean;
 }
 
+/**
+ * A video output resolution. Each model takes its own subset (`limits.resolutions`
+ * in `listModels()`); the named values are the common ones, and `'4k_hdr'` is
+ * Happy Wan Prime's 4K HDR. Any other string a model lists is accepted as is.
+ */
+export type VideoResolution = '480p' | '720p' | '1080p' | '4k' | '4k_hdr' | (string & {});
+
 export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFileable, Quotable {
+  /** The prompt. The `video.happy_wan*` models (both tiers) take up to 25,000 characters. */
   prompt: string;
   model?: string;
   /**
@@ -1049,8 +1059,19 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * whole seconds (out-of-range lengths are clamped).
    */
   duration?: number;
-  /** Output resolution (e.g. '480p', '720p', '1080p', '4k'). Supported values and pricing are per-model — see `resolutions` in the model's `limits` from `listModels()`. Higher resolutions cost more credits. The `video.happy_wan*` models render 480p / 720p / 1080p, default 720p (2k / 4k run at 1080p). */
-  resolution?: string;
+  /**
+   * Output resolution (e.g. '480p', '720p', '1080p', '4k'). Supported values and pricing are per-model — see `resolutions` in the model's `limits` from `listModels()`. Higher resolutions cost more credits.
+   * Alibaba Happy Wan defaults to 720p: `video.happy_wan` / `_edit` / `_extend` render 480p / 720p / 1080p (a 2k / 4k ask renders and bills 1080p);
+   * the Prime tier (`video.happy_wan_prime` / `_edit` / `_extend`) also renders `'4k'` and `'4k_hdr'` (4K HDR — the same as `'4k'` with `hdr: true`).
+   */
+  resolution?: VideoResolution;
+  /**
+   * Happy Wan Prime only, with 4k (`video.happy_wan_prime` / `_edit` / `_extend`):
+   * `true` beside `resolution: '4k'` renders 4K HDR, billed at its own rate —
+   * the same render as `resolution: '4k_hdr'`. Without 4k, or on any other
+   * model, it has no effect. Send it on the estimate too, so the quote prices the same render.
+   */
+  hdr?: boolean;
   image_url?: string;
   /**
    * Last frame the clip lands on, paired with `image_url` for image-to-video:
@@ -1069,7 +1090,7 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
   /**
    * Reference images for reference-to-video mode. The cap is per model
    * (`limits.max_reference_images` in `listModels()`): up to 9 on most models,
-   * 50 on the `video.happy_wan*` models, 30 on `video.seedance_2_5`, 10 on `video.seedance_2_5_flash`, the `video.wan_3*` tiers and both Gemini
+   * 50 on the `video.happy_wan*` models (none on their `_extend` ids, which take reference clips only), 30 on `video.seedance_2_5`, 10 on `video.seedance_2_5_flash`, the `video.wan_3*` tiers and both Gemini
    * Omni Flash tiers. Cite them in the prompt as `Image 1`, `Image 2`, …
    * (Hailuo 03, Wan 3.0, Happy Wan) or `@Image1`, `@Image2`, … (Seedance). On
    * `video.seedance_2_5` / `video.seedance_2_5_flash` an `image_url` sent alongside any reference media is
@@ -1124,7 +1145,8 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * ≤ 15 MB each, 30 s combined); up to 5 on `video.seedance_2_5_flash`
    * (same rules); up to 5 on `video.wan_3` /
    * `video.wan_3_prime` (15 s total); up to 10 on the `video.happy_wan*`
-   * models (where an Edit / Extend source counts as the visual reference). Cite them in the prompt as `Audio 1`, …
+   * models (where an Edit source counts as the visual reference; none on
+   * their `_extend` ids, which take reference clips only). Cite them in the prompt as `Audio 1`, …
    * (Hailuo 03, Wan 3.0) or `@Audio1`, … (Seedance). This is how an on-camera
    * character gets a consistent voice — e.g. "the woman in Image 1 speaks with
    * the voice in Audio 1". Cannot be the only reference: pair it with at least
@@ -1269,8 +1291,10 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * required, the output runs the source's length — no `duration` /
    * `aspect_ratio`) and Extend (`video.happy_wan_extend` /
    * `video.happy_wan_prime_extend`, or `mode: 'video_extend'`: `duration` is
-   * the NEW segment, 2–45 s, and only that segment comes back). Prime is the
-   * higher-fidelity tier, with the same inputs. The source is
+   * the NEW segment, 2–45 s, and only that segment comes back; it takes
+   * reference CLIPS only — image and audio references are left out). Prime is
+   * the higher-fidelity tier, with the same inputs, and the only one that
+   * renders `'4k'` / `'4k_hdr'`. The source is
    * `Video 1` and shares the 45 s clip pool; `video_trim_start` /
    * `video_trim_duration` (or a `reference_video_trims` entry keyed by its
    * `url`) window it; every input clip's seconds bill on top of the output.
