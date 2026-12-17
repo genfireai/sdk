@@ -1270,7 +1270,8 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * {@link GenFireClient.renderDraftFinal} with this run's id renders the SAME
    * shot natively, at what a direct render of it costs — Seedance 2.5 in 1080p
    * (or 4k) for 7 days from the draft's creation, Kling 4.5 in 1080p only for
-   * 14 days — as many times as you like. On Kling 4.5 `resolution: '480p'`
+   * 1 hour after it finishes (`output.draft_expires_at`) — as many times as you
+   * like. On Kling 4.5 `resolution: '480p'`
    * without `draft` is NOT a draft: it renders (and bills) 1080p.
    */
   draft?: boolean;
@@ -1316,7 +1317,7 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * `video.happy_wan_prime_extend`, or `mode: 'video_extend'`: `duration` is
    * the NEW segment, 2–45 s, and only that segment comes back; it takes
    * reference CLIPS only — image and audio references are left out). Prime is
-   * the higher-fidelity tier, with the same inputs, and the only one that
+   * Alibaba's faster tier, with the same inputs, and the only one that
    * renders `'4k'` / `'4k_hdr'`. The source is
    * `Video 1` and shares the 45 s clip pool; `video_trim_start` /
    * `video_trim_duration` (or a `reference_video_trims` entry keyed by its
@@ -5706,7 +5707,8 @@ export class GenFireClient {
    * Bills what a direct render of the draft's request at that resolution
    * costs — price it with {@link estimateDraftFinal} first —
    * and bills whoever paid for the draft (its team pool, or you). Only for a
-   * completed draft, within 7 days of its creation (Kling 4.5: 14 days);
+   * completed draft, within 7 days of its creation (Kling 4.5: 1 hour after
+   * it finishes);
    * repeatable.
    *
    * `draftId` is the draft's run id (or its `output.video_id`). Pass your own
