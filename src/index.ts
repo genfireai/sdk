@@ -631,6 +631,11 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
    * `image.nano_banana_3_upscale` (1–14 images to 2K / 4K / 8K, one output
    * each). Every one is priced per output and tier — quote it with
    * `estimateCost`.
+   *
+   * `image.muse_image_2` — Meta Muse Image 2: any ratio from 1:4 to 4:1 (an
+   * unlisted one is written as whole numbers, an out-of-range one clamped),
+   * 1–10 images a request, edits from 1–10 `image_urls`. `image.muse_image`
+   * is the first version.
    */
   model?: string;
   /**
@@ -641,7 +646,8 @@ export interface CreateImageGenerationRequest extends TeamBillable, ProjectFilea
   /**
    * Images to make: 1–4 on every model but `image.kling_image_v4`, which
    * makes 1–9 independent images (more render 9) or, with `series: true`, a
-   * set of 2–10 (default 4; 1 renders 2). Each image is billed.
+   * set of 2–10 (default 4; 1 renders 2), and `image.muse_image_2` (1–10).
+   * Each image is billed.
    */
   count?: number;
   /**
@@ -1056,13 +1062,17 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * clip's own length —
    * whole seconds, rounded UP, 4–30 — billed on that length (as an edit
    * is); otherwise 5 s. Kling 4.5 Preview (`video.kling_v4_5`) takes 3–45
-   * whole seconds (out-of-range lengths are clamped).
+   * whole seconds (out-of-range lengths are clamped). Meta Muse Video 2
+   * (`video.muse_video_2` / `_edit` / `_extend`) takes 4–30 whole seconds
+   * (clamped); its Edit with no duration runs its source's length, and on its
+   * Extend it is the length of the NEW clip.
    */
   duration?: number;
   /**
    * Output resolution (e.g. '480p', '720p', '1080p', '4k'). Supported values and pricing are per-model — see `resolutions` in the model's `limits` from `listModels()`. Higher resolutions cost more credits.
    * Alibaba Happy Wan defaults to 720p: `video.happy_wan` / `_edit` / `_extend` render 480p / 720p / 1080p (a 2k / 4k ask renders and bills 1080p);
    * the Prime tier (`video.happy_wan_prime` / `_edit` / `_extend`) also renders `'4k'` and `'4k_hdr'` (4K HDR — the same as `'4k'` with `hdr: true`).
+   * Meta Muse Video 2 (`video.muse_video_2` / `_edit` / `_extend`) renders 720p only: any other value renders (and bills) 720p.
    */
   resolution?: VideoResolution;
   /**
@@ -1084,13 +1094,16 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * without a start frame (each frame counts toward its 10 images; frames that
    * push a full pool over leave the last reference images out) — and Alibaba
    * Happy Wan (`video.happy_wan`), where a last frame ALONE is image-to-video
-   * and beside references it rides as the next reference image.
+   * and beside references it rides as the next reference image — and Meta
+   * Muse Video 2 (`video.muse_video_2*`), which pins no end frame: it is sent
+   * as the next reference image (`@ImageN` after `reference_image_urls`),
+   * alone or beside anything.
    */
   end_image_url?: string;
   /**
    * Reference images for reference-to-video mode. The cap is per model
    * (`limits.max_reference_images` in `listModels()`): up to 9 on most models,
-   * 50 on the `video.happy_wan*` models (none on their `_extend` ids, which take reference clips only), 30 on `video.seedance_2_5`, 10 on `video.seedance_2_5_flash`, the `video.wan_3*` tiers and both Gemini
+   * 50 on the `video.happy_wan*` models (none on their `_extend` ids, which take reference clips only), 20 on the `video.muse_video_2*` models (cited `@Image1`, …; Edit and Extend included), 30 on `video.seedance_2_5`, 10 on `video.seedance_2_5_flash`, the `video.wan_3*` tiers and both Gemini
    * Omni Flash tiers. Cite them in the prompt as `Image 1`, `Image 2`, …
    * (Hailuo 03, Wan 3.0, Happy Wan) or `@Image1`, `@Image2`, … (Seedance). On
    * `video.seedance_2_5` / `video.seedance_2_5_flash` an `image_url` sent alongside any reference media is
@@ -1121,9 +1134,14 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * - up to 5 on `video.wan_3` / `video.wan_3_prime` (15 s total);
    * - up to 10 on `video.happy_wan` / `video.happy_wan_prime` (2–45 s each,
    *   45 s total — a longer pool is cut to fit); up to 9 beside the source on
-   *   their `_edit` / `_extend` ids, cited from `Video 2`.
+   *   their `_edit` / `_extend` ids, cited from `Video 2`;
+   * - up to 5 on Meta Muse Video 2 (`video.muse_video_2`): each at least 4 s
+   *   (a shorter clip is held to 4 s), 30 s total (cut to fit); clips make the
+   *   run a video-to-video edit / reference, billed per input second. Up to 4
+   *   beside the source on `video.muse_video_2_edit` (from `@Video2`); none on
+   *   `video.muse_video_2_extend`.
    * Cite them as `Video 1`, `Video 2`, … (Hailuo 03, Wan 3.0, Happy Wan) or `@Video1`,
-   * `@Video2`, … (Seedance).
+   * `@Video2`, … (Seedance, Muse Video 2).
    */
   reference_video_urls?: string[];
   /**
@@ -1146,8 +1164,10 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * (same rules); up to 5 on `video.wan_3` /
    * `video.wan_3_prime` (15 s total); up to 10 on the `video.happy_wan*`
    * models (where an Edit source counts as the visual reference; none on
-   * their `_extend` ids, which take reference clips only). Cite them in the prompt as `Audio 1`, …
-   * (Hailuo 03, Wan 3.0) or `@Audio1`, … (Seedance). This is how an on-camera
+   * their `_extend` ids, which take reference clips only); up to 5 on the
+   * `video.muse_video_2*` models (the first 30 s of each is used; cited
+   * `@Audio1`, …). Cite them in the prompt as `Audio 1`, …
+   * (Hailuo 03, Wan 3.0) or `@Audio1`, … (Seedance, Muse Video 2). This is how an on-camera
    * character gets a consistent voice — e.g. "the woman in Image 1 speaks with
    * the voice in Audio 1". Cannot be the only reference: pair it with at least
    * one reference image or video (400 `invalid_reference_audio_urls`).
@@ -1156,7 +1176,8 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
   /**
    * Whether to include generated audio when the model supports it (default
    * true). On a one-clip Genjudo run see `keep_source_audio`: sending
-   * `generate_audio` yourself switches that default off.
+   * `generate_audio` yourself switches that default off. Ignored where sound
+   * is always generated (Kling 4.0 / 4.5, Muse Video 2).
    */
   generate_audio?: boolean;
   /**
@@ -1203,8 +1224,10 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * text / image / references, the mode following the media),
    * `'video_edit'` or `'video_extend'` with `source_video_url`, which run
    * that tier's Edit / Extend exactly as `video.happy_wan[_prime]_edit` /
-   * `_extend` would. An unknown value keeps the main row (never a 400); an
-   * explicit `_edit` / `_extend` id wins. Ignored by every other model.
+   * `_extend` would. Meta Muse Video 2 (`video.muse_video_2`) reads the same
+   * values, running `video.muse_video_2_edit` / `_extend`. An unknown value
+   * keeps the main row (never a 400); an explicit `_edit` / `_extend` id wins.
+   * Ignored by every other model.
    */
   mode?: 'generate' | 'video_edit' | 'video_extend' | (string & {});
   /**
@@ -1298,6 +1321,15 @@ export interface CreateVideoGenerationRequest extends TeamBillable, ProjectFilea
    * `Video 1` and shares the 45 s clip pool; `video_trim_start` /
    * `video_trim_duration` (or a `reference_video_trims` entry keyed by its
    * `url`) window it; every input clip's seconds bill on top of the output.
+   * REQUIRED on Meta Muse Video 2 Edit (`video.muse_video_2_edit`, or
+   * `mode: 'video_edit'`: the clip to change, cited `@Video1`, `prompt`
+   * required; `reference_video_urls` follow from `@Video2`, 5 clips and 30 s
+   * together — cut to fit, a clip under 4 s is held to 4 s; no `duration` =
+   * the source's length) and Extend (`video.muse_video_2_extend`, or
+   * `mode: 'video_extend'`: the clip to continue — only its last 30 s are
+   * read; `duration` is the NEW clip, 4–30 s, and only that clip comes back;
+   * image and audio references allowed). Both bill output + input clip
+   * seconds. On `video.muse_video_2` a source clip joins the reference clips.
    */
   source_video_url?: string;
   /**
