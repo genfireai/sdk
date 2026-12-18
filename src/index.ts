@@ -1,4 +1,5 @@
 import { ClipsResource } from './clips.js';
+import { EmployeesResource, MemoryResource } from './employees.js';
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -43,10 +44,36 @@ export type GenFireScope =
   | 'tasks:write'
   | 'agent:read'
   | 'agent:write'
+  | 'employees:read'
+  | 'employees:write'
+  | 'memory:read'
+  | 'memory:write'
   | 'shopify:read'
-  | 'shopify:write';
+  | 'shopify:write'
+  /** Edit, render and export your own timelines, clips, frames and documents — no AI generation. */
+  | 'edits:write'
+  /** Set spend limits on your connections and keys (lowering only, raising needs the web app). */
+  | 'limits:write';
 
-export type RunStatus = 'queued' | 'processing' | 'completed' | 'failed';
+/**
+ * A run's status. `deleted` is returned for a run deleted while it was being
+ * read or waited on (it never comes back). A cancel reports `failed` with
+ * `error.code: 'cancelled'`.
+ */
+export type RunStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'deleted';
+
+/**
+ * Statuses a run never leaves. {@link GenFireClient.waitForRun} returns as
+ * soon as it sees one, so a run deleted mid-wait ends the wait instead of
+ * polling until the timeout. `cancelled`/`canceled` are included for canvas
+ * runs and forward compatibility.
+ */
+export const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'deleted', 'cancelled', 'canceled']);
+
+/** True once a run (or canvas run) can no longer change. */
+export function isTerminalRunStatus(status: string | null | undefined): boolean {
+  return typeof status === 'string' && TERMINAL_RUN_STATUSES.has(status);
+}
 export type BatchStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'partial';
 export type BatchMode = 'workflow' | 'operation';
 export type BatchItemStatus = 'queued' | 'processing' | 'completed' | 'failed';
@@ -70,7 +97,7 @@ export interface RequestOptions {
 }
 
 export interface ListRunsParams {
-  status?: RunStatus;
+  status?: Exclude<RunStatus, 'deleted'>;
   capability?: string;
   /** Max rows to RETURN (1-100). Does not bound how far back `q` searches. */
   limit?: number;
@@ -2717,23 +2744,46 @@ export interface PictureBook {
 // start one job at a time and read it again. Only jobs spend credits; price
 // each with estimateDramaCost first.
 
+/** The look catalog's ids: {@link GenFireClient.listDramaLooks} describes each. */
 export type DramaStyleId =
   | 'cinematic' | 'k-drama' | 'rom-com' | 'coming-of-age' | 'retro-90s' | 'dark-academia'
-  | 'neo-noir' | 'telenovela' | 'anime' | 'cel-2d' | 'storybook-2d' | 'toon-3d'
-  | 'painterly-3d' | 'cgi' | 'clay';
+  | 'neo-noir' | 'telenovela' | 'phone' | 'anime' | 'cel-2d' | 'storybook-2d' | 'toon-3d'
+  | 'painterly-3d' | 'cgi' | 'clay' | 'painted-2-5d' | 'animal-3d' | 'noir-3d' | 'hyperreal-3d'
+  | 'doll-3d' | 'crochet' | 'paper-diorama' | 'pixel-art' | 'paper-collage' | 'ink-cartoon';
 export type DramaAspectRatio = '9:16' | '16:9' | '1:1' | '4:3' | '3:4' | '21:9';
-/** `480p` is a cheap draft that can be finished later at 1080p or 4K. */
+/**
+ * Per engine. `prime`: 480p, 720p or 1080p, each made directly. `pro`: `480p` is a
+ * cheap draft that can be finished later at 1080p or 4K; 1080p and 4K shoot a
+ * draft of every clip, then finish it. `fast`: 480p or 720p. A quality the
+ * engine cannot make is lowered to its highest one, never refused.
+ */
 export type DramaQuality = '480p' | '720p' | '1080p' | '4k';
-/** `pro`: drafts plus 1080p / 4K finals. `fast`: cheaper, 480p or 720p, no finals. */
-export type DramaEngine = 'pro' | 'fast';
+/**
+ * `prime` (the default): made directly at 480p, 720p or 1080p (no drafts, no
+ * finals); 4–44 s clips of several timed shots with their own sound, and the
+ * next clip of a scene continues the one before it. `pro`: 480p drafts, then
+ * 1080p / 4K finals; 5–15 s clips. `fast`: cheaper, 480p or 720p, no finals.
+ */
+export type DramaEngine = 'prime' | 'pro' | 'fast';
+/** `series` (the default): episodes follow the script's breaks. `film`: the whole script as ONE continuous film, never split (up to 240 s), for drama ads. */
+export type DramaFormat = 'series' | 'film';
 export type DramaGlam = 'natural' | 'polished' | 'glam';
 /** When a clip is refused by a content check: restage it, try once more, or leave it out. */
 export type DramaBlockedRule = 'rewrite' | 'retry' | 'skip';
 export type DramaExportKind = 'episode' | 'season' | 'pack';
 export type DramaStatus = 'analyzing' | 'cast' | 'episodes' | 'ready' | 'failed';
-export type DramaJobKind = 'faces' | 'cast' | 'plan' | 'clips' | 'final' | 'edit' | 'revise' | 'auto';
+export type DramaJobKind = 'faces' | 'cast' | 'plan' | 'clips' | 'final' | 'edit' | 'revise' | 'auto' | 'dub';
 /** An episode by id, or by its number (`2` or `"2"`). */
 export type DramaEpisodeRef = string | number;
+/** A clip by id, or by its number in the episode. */
+export type DramaClipRef = string | number;
+/** Languages a drama is written in and dubbed into (a name such as "Spanish" is read too). */
+export type DramaLanguageCode =
+  | 'en' | 'es' | 'pt' | 'fr' | 'de' | 'it' | 'nl' | 'pl' | 'tr' | 'ru'
+  | 'uk' | 'kk' | 'ar' | 'hi' | 'id' | 'vi' | 'th' | 'ja' | 'ko' | 'zh';
+export type DramaTemplateCategory =
+  | 'micro-drama' | 'cartoon' | 'claymation' | 'cinematic' | 'talking-object'
+  | 'inside-the-body' | 'doll' | 'crochet' | 'singing';
 
 export interface DramaEditOptions {
   /** Trim dead air at the head and tail of each clip. */
@@ -2744,9 +2794,45 @@ export interface DramaEditOptions {
   subtitles?: boolean;
   /** An instrumental score under the dialogue. Billed. */
   music?: boolean;
+  /** Remove each clip's built-in music; keep the voices and the sounds of the place. */
+  clean_sound?: boolean;
 }
 
-export interface DramaSettingsInput {
+/** The product a drama ad places. Its photo is used exactly as given and keeps its brand. */
+export interface DramaProduct {
+  name: string;
+  /** The product photo (https). */
+  image_url: string | null;
+  /** What the story should show about it ("the cap clicks shut", "never call it a cure"). */
+  notes: string | null;
+  /** Genfire brand and product ids, when it comes from the brand library. */
+  brand_id: string | null;
+  product_id: string | null;
+}
+
+/**
+ * Series format, drama-ad product and template: the same flat keys on
+ * {@link CreateDramaRequest} and in settings. A nested `product` is also
+ * accepted; `product: null` removes it.
+ */
+export interface DramaAdInput {
+  format?: DramaFormat;
+  /** Drama ads: https URL of the product photo. */
+  product_image_url?: string;
+  product_name?: string;
+  product_notes?: string;
+  brand_id?: string;
+  product_id?: string;
+  product?: Partial<DramaProduct> | null;
+  /**
+   * A ready story to start from ({@link GenFireClient.listDramaTemplates}). On
+   * create it is a source on its own; its look, aspect ratio, format and
+   * length are defaults the other fields override.
+   */
+  template_id?: string;
+}
+
+export interface DramaSettingsInput extends DramaAdInput {
   /** A style id, or any other text as a free-text look. */
   style?: DramaStyleId | (string & {});
   custom_style?: string | null;
@@ -2780,10 +2866,13 @@ export interface DramaSettings {
   continuity: boolean;
   auto_faces: boolean;
   edit: Required<DramaEditOptions>;
+  format: DramaFormat;
+  product: DramaProduct | null;
+  template_id: string | null;
 }
 
-/** Exactly one source: `script` (text), `script_url` (a PDF, DOCX, FDX, TXT, MD or Fountain file) or `idea`. */
-export interface CreateDramaRequest {
+/** One source: `script` (text), `script_url` (a PDF, DOCX, FDX, TXT, MD or Fountain file), `idea`, or `template_id` (an idea alongside a template adds a twist). */
+export interface CreateDramaRequest extends DramaAdInput {
   script?: string;
   script_url?: string;
   script_name?: string;
@@ -2808,7 +2897,9 @@ export type DramaJob =
   | { kind: 'final'; episode_id: DramaEpisodeRef; clip_ids?: string[]; resolution?: '1080p' | '4k' }
   | { kind: 'edit'; episode_id: DramaEpisodeRef; options?: DramaEditOptions; instruction?: string }
   | { kind: 'revise'; target: { cast_id: string; look_id?: string } | { episode_id: DramaEpisodeRef; clip_id: string }; instruction: string }
-  | { kind: 'auto'; episode_ids?: DramaEpisodeRef[] };
+  | { kind: 'auto'; episode_ids?: DramaEpisodeRef[] }
+  /** Re-voice an episode's current film in another language: the same picture, new voices. Running it again re-voices only changed lines. */
+  | { kind: 'dub'; episode_id: DramaEpisodeRef; language: DramaLanguageCode | (string & {}); subtitles?: boolean };
 
 export interface RunDramaJobRequest {
   job: DramaJob;
@@ -2824,7 +2915,11 @@ export interface DramaLineInput {
   delivery?: string;
 }
 
-/** Free edits; the keys present are applied in this order: title, settings, choose_face, cast, add_look, clip, use_take, use_edit. */
+/**
+ * Free edits; the keys present are applied in this order: title, settings,
+ * choose_face, cast, add_look, add_clip, clip, clear_clip, upload_take,
+ * use_take, use_edit, remove_clip, remove_episode.
+ */
 export interface UpdateDramaRequest {
   title?: string;
   settings?: DramaSettingsInput;
@@ -2841,6 +2936,27 @@ export interface UpdateDramaRequest {
   };
   use_take?: { episode_id: DramaEpisodeRef; clip_id: string; take_id: string };
   use_edit?: { episode_id: DramaEpisodeRef; edit_id: string };
+  /** A clip added by hand (shoot it with a `clips` job). No `after_clip_id` = at the end. */
+  add_clip?: DramaAddClipInput;
+  /** Drop a clip's takes so the next `clips` job shoots it again. */
+  clear_clip?: { episode_id: DramaEpisodeRef; clip_id: DramaClipRef };
+  /** The user's own video (https) as a clip's take; never billed. */
+  upload_take?: { episode_id: DramaEpisodeRef; clip_id: DramaClipRef; video_url: string };
+  /** Delete a clip. Cannot be undone. */
+  remove_clip?: { episode_id: DramaEpisodeRef; clip_id: DramaClipRef };
+  /** Delete an episode. Cannot be undone. */
+  remove_episode?: { episode_id: DramaEpisodeRef } | DramaEpisodeRef;
+}
+
+export interface DramaAddClipInput {
+  episode_id: DramaEpisodeRef;
+  after_clip_id?: DramaClipRef;
+  title?: string;
+  /** One or two plain sentences: what happens. */
+  prompt: string;
+  seconds?: number;
+  location_id?: string | null;
+  cast_ids?: string[];
 }
 
 export interface DramaNextStep {
@@ -2879,6 +2995,35 @@ export interface DramaCastItem {
 
 export interface DramaEditSummary { id: string; name: string; status: string; url: string | null }
 
+/** One film of an episode: the Original or an edit. */
+export interface DramaFilm {
+  id: string;
+  name: string;
+  kind: 'original' | 'edit';
+  status: string;
+  url: string | null;
+  seconds: number;
+  /** A run id (`dash_video_<id>`) usable wherever a run id is; null until the film is in the history. */
+  film_run_id: string | null;
+  /** The film the episode plays and exports. */
+  current: boolean;
+}
+
+/** An episode dubbed into another language. */
+export interface DramaDub {
+  id: string;
+  language: DramaLanguageCode;
+  status: string;
+  url: string | null;
+  subtitles: boolean;
+  seconds: number;
+  credits: number;
+  error: string | null;
+  /** The film it was dubbed from. */
+  edit_id: string;
+  run_id: string | null;
+}
+
 export interface DramaEpisodeSummary {
   id: string;
   index: number;
@@ -2892,6 +3037,8 @@ export interface DramaEpisodeSummary {
   film_url: string | null;
   current_edit_id: string | null;
   edits: DramaEditSummary[];
+  films: DramaFilm[];
+  dubs: DramaDub[];
 }
 
 export interface Drama {
@@ -2959,7 +3106,15 @@ export interface DramaClip {
   lines: Array<{ kind: string; speaker_id: string | null; speaker: string | null; text: string; delivery: string | null }>;
   cast_looks: Array<{ cast_id: string; name: string | null; look_id: string | null; look_name: string | null }>;
   current_take_id: string | null;
-  takes: Array<{ id: string; number: number; resolution: string; status: string; draft: boolean; url: string | null }>;
+  takes: Array<{
+    id: string; number: number; resolution: string; status: string; draft: boolean; url: string | null;
+    /** Present when the file did not match what was asked (left out of the film). */
+    file_check?: { ok: boolean; seconds: number | null; problem: string | null };
+    /** Present on a take with a protected character. */
+    safety_look?: { ok: boolean; note: string | null };
+    /** True for a video the user put in place of the shot. */
+    uploaded?: boolean;
+  }>;
 }
 
 export interface DramaEpisode {
@@ -2975,6 +3130,8 @@ export interface DramaEpisode {
   film_url: string | null;
   current_edit_id: string | null;
   edits: DramaEditSummary[];
+  films: DramaFilm[];
+  dubs: DramaDub[];
   scenes: Array<{ id: string; label: string; heading: string }>;
   clips: DramaClip[];
 }
@@ -2982,7 +3139,7 @@ export interface DramaEpisode {
 export interface DramaCostEstimate {
   object: 'drama_cost_estimate';
   job: DramaJob;
-  lines: Array<{ unit: 'face' | 'sheet' | 'world' | 'voice' | 'clip' | 'final' | 'music'; label: string; count: number; seconds: number; total: number }>;
+  lines: Array<{ unit: 'face' | 'sheet' | 'world' | 'poster' | 'voice' | 'clip' | 'final' | 'music' | 'sound' | 'dub'; label: string; count: number; seconds: number; total: number }>;
   total: number;
   /** True when part of the price is a forecast (episodes not planned yet). */
   estimated: boolean;
@@ -2990,6 +3147,40 @@ export interface DramaCostEstimate {
   free: string[];
   current_credits: number | null;
   affordable: boolean | null;
+}
+
+/** A ready story a drama can start from. */
+export interface DramaTemplate {
+  object: 'drama_template';
+  id: string;
+  category: DramaTemplateCategory;
+  title: string;
+  logline: string;
+  style: DramaStyleId;
+  aspect_ratio: DramaAspectRatio;
+  format: DramaFormat;
+  /** Target running time, seconds. */
+  seconds: number;
+  /** Built around the user's product (a drama ad). */
+  product_placement: boolean;
+  preview_url: string | null;
+  poster_url: string | null;
+  /** The whole story the script is written from ({@link GenFireClient.getDramaTemplate} only). */
+  brief?: string;
+}
+
+export interface DramaTemplateList extends ListResponse<DramaTemplate> {
+  categories: Array<{ id: DramaTemplateCategory; label: string }>;
+}
+
+/** One look of the catalog: pass its id as `style`. */
+export interface DramaLook {
+  object: 'drama_look';
+  id: DramaStyleId;
+  label: string;
+  blurb: string;
+  family: 'live' | 'animated';
+  preview_url: string | null;
 }
 
 export interface DramaExport {
@@ -5147,6 +5338,10 @@ export class GenFireClient {
   readonly baseUrl: string;
   /** Genfire Clips: long video → ranked short clips (`/v1/clips`). See clips.ts. */
   readonly clips: ClipsResource;
+  /** AI Employees: hire, give tasks, report cards (`/v1/employees`). See employees.ts. */
+  readonly employees: EmployeesResource;
+  /** Cross-host memory + preferences, shared with the Genfire app's agent (`/v1/memory`, `/v1/preferences`). */
+  readonly memory: MemoryResource;
   private readonly token: string;
   private readonly fetchImpl: FetchLike;
   private readonly defaultHeaders: Record<string, string>;
@@ -5164,6 +5359,8 @@ export class GenFireClient {
       (method, path, options) => this.request(method, path, options),
       (path, options) => this.requestText(path, options)
     );
+    this.employees = new EmployeesResource((method, path, options) => this.request(method, path, options));
+    this.memory = new MemoryResource((method, path, options) => this.request(method, path, options));
   }
 
   /** GET a non-JSON body (a clip export: SRT, VTT, XML) with the same auth; errors parse like `request`. */
@@ -5470,7 +5667,7 @@ export class GenFireClient {
 
     while (true) {
       const run = await this.getRun(runId, options.signal);
-      if (run.status === 'completed' || run.status === 'failed') {
+      if (isTerminalRunStatus(run.status)) {
         return run;
       }
 
@@ -5687,7 +5884,7 @@ export class GenFireClient {
       signal: options.signal,
       headers: options.headers
     });
-    if (run.status === 'completed' || run.status === 'failed') return run;
+    if (isTerminalRunStatus(run.status)) return run;
     return this.waitForRun(run.id, {
       intervalMs: options.intervalMs ?? 10_000,
       timeoutMs: options.timeoutMs ?? 30 * 60 * 1000,
@@ -6305,9 +6502,63 @@ export class GenFireClient {
     });
   }
 
-  /** Free edits (settings, faces, cast, looks, clip text, takes, edits). Nothing renders or spends. */
+  /** Free edits (settings, faces, cast, looks, clip text, takes, edits, clips and episodes). Nothing renders or spends. */
   updateDrama(dramaId: string, input: UpdateDramaRequest, signal?: AbortSignal): Promise<Drama> {
     return this.request<Drama>('PATCH', `/dramas/${encodeURIComponent(dramaId)}`, { body: input, signal });
+  }
+
+  /**
+   * Dub an episode's current film into another language (paid: price it with
+   * {@link estimateDramaCost} first and pass the agreed total as `max_credits`).
+   * The same as {@link runDramaJob} with a `dub` job.
+   */
+  dubDramaEpisode(
+    dramaId: string,
+    input: { episode: DramaEpisodeRef; language: DramaLanguageCode | (string & {}); subtitles?: boolean; max_credits?: number },
+    options: RequestOptions = {}
+  ): Promise<Drama> {
+    const job: DramaJob = { kind: 'dub', episode_id: input.episode, language: input.language, ...(input.subtitles ? { subtitles: true } : {}) };
+    return this.runDramaJob(dramaId, { job, ...(input.max_credits !== undefined ? { max_credits: input.max_credits } : {}) }, options);
+  }
+
+  /** Add a clip by hand (free; shoot it with a `clips` job). */
+  addDramaClip(dramaId: string, input: DramaAddClipInput, signal?: AbortSignal): Promise<Drama> {
+    return this.updateDrama(dramaId, { add_clip: input }, signal);
+  }
+
+  /** Drop a clip's takes so the next `clips` job shoots it again (free). */
+  clearDramaClip(dramaId: string, episode: DramaEpisodeRef, clip: DramaClipRef, signal?: AbortSignal): Promise<Drama> {
+    return this.updateDrama(dramaId, { clear_clip: { episode_id: episode, clip_id: clip } }, signal);
+  }
+
+  /** Put the user's own video (https) in place of a clip's shot (free, never billed). */
+  uploadDramaTake(dramaId: string, episode: DramaEpisodeRef, clip: DramaClipRef, videoUrl: string, signal?: AbortSignal): Promise<Drama> {
+    return this.updateDrama(dramaId, { upload_take: { episode_id: episode, clip_id: clip, video_url: videoUrl } }, signal);
+  }
+
+  /** Delete a clip. Cannot be undone. */
+  removeDramaClip(dramaId: string, episode: DramaEpisodeRef, clip: DramaClipRef, signal?: AbortSignal): Promise<Drama> {
+    return this.updateDrama(dramaId, { remove_clip: { episode_id: episode, clip_id: clip } }, signal);
+  }
+
+  /** Delete an episode. Cannot be undone. */
+  removeDramaEpisode(dramaId: string, episode: DramaEpisodeRef, signal?: AbortSignal): Promise<Drama> {
+    return this.updateDrama(dramaId, { remove_episode: { episode_id: episode } }, signal);
+  }
+
+  /** Ready stories a drama can start from (free); pass one's id as `template_id` to {@link createDrama}. */
+  listDramaTemplates(params: { category?: DramaTemplateCategory | (string & {}) } = {}, signal?: AbortSignal): Promise<DramaTemplateList> {
+    return this.request<DramaTemplateList>('GET', '/dramas/templates', { query: { category: params.category }, signal });
+  }
+
+  /** One template with its `brief`: the whole story the script is written from (free). */
+  getDramaTemplate(templateId: string, signal?: AbortSignal): Promise<DramaTemplate> {
+    return this.request<DramaTemplate>('GET', `/dramas/templates/${encodeURIComponent(templateId)}`, { signal });
+  }
+
+  /** The looks a drama can be made in (free); pass one's id as `style`. */
+  listDramaLooks(signal?: AbortSignal): Promise<ListResponse<DramaLook>> {
+    return this.request<ListResponse<DramaLook>>('GET', '/dramas/looks', { signal });
   }
 
   /** Stop the running job between units: work already sent finishes and is billed. */
@@ -7418,6 +7669,178 @@ export class GenFireClient {
   discardShopifyPlan(planId: string, signal?: AbortSignal): Promise<ShopifyPlan> {
     return this.request<ShopifyPlan>('POST', `/shopify/plans/${encodeURIComponent(planId)}/cancel`, { body: {}, signal });
   }
+
+  // ── Voice cloning, image tools, virality, credit ledger, feedback, projects ──
+  //
+  // Every billed tool here has a free `…/estimate-cost` twin that takes the
+  // SAME body (scope `models:read`): pass its `quote_token` back as
+  // `quote_token` and the charge is capped at the quoted price. The billed
+  // calls always send an `Idempotency-Key` — yours, or a fresh one: reuse
+  // yours on a retry and the run already started comes back instead of a
+  // second charge. Inputs adapt rather than refuse (clamped, defaulted, cut);
+  // each change is listed in the run's `output.notes`.
+
+  /** Price {@link createVoice} (flat). Free. */
+  estimateVoice(input: CreateVoiceRequest, signal?: AbortSignal): Promise<ToolCostEstimate> {
+    return this.request<ToolCostEstimate>('POST', '/audio/voices/estimate-cost', { body: input, signal });
+  }
+
+  /**
+   * Clone a voice from a recording — a clean 10–60 s sample of one speaker is
+   * best. **Billable** (flat); scope `audio:write`. The run's output is a
+   * {@link ClonedVoiceOutput}: its `voice_id` (`clone_…`) works as `voice_id`
+   * on {@link createSpeech} and {@link createVoiceConversion}, and is listed by
+   * {@link listVoices}.
+   *
+   * Pass `rights_confirmed: true` once the user has said they may clone this
+   * voice. Without it the API asks instead of starting a run, and this throws a
+   * {@link GenFireApiError} with `code` `confirmation_required`; its `payload`
+   * holds the question (`ask_user`). Nothing was started or charged.
+   */
+  async createVoice(input: CreateVoiceRequest, options: RequestOptions = {}): Promise<Run> {
+    const answer = await this.request<Run | ConfirmationRequired>('POST', '/audio/voices', {
+      body: input,
+      idempotencyKey: keyUnlessInHeaders(options),
+      signal: options.signal,
+      headers: options.headers
+    });
+    if (answer.status !== 'confirmation_required') return answer as Run;
+    const question = answer as ConfirmationRequired;
+    throw new GenFireApiError({ ...question, code: 'confirmation_required', detail: question.ask_user }, 200);
+  }
+
+  /** Price {@link expandImage} (flat per image). Free. */
+  estimateExpandImage(input: ExpandImageRequest, signal?: AbortSignal): Promise<ToolCostEstimate> {
+    return this.request<ToolCostEstimate>('POST', '/images/expand/estimate-cost', { body: input, signal });
+  }
+
+  /**
+   * Expand an image onto a bigger canvas (outpaint): the picture is kept as it
+   * is and new surroundings are painted around it. Give a target
+   * `aspect_ratio`, per-side `padding`, or `zoom_out` (1.5 when none is
+   * given). **Billable**; scope `images:write`. Capability `image_editing`;
+   * the completed run's output is an {@link ExpandImageOutput}.
+   */
+  expandImage(input: ExpandImageRequest, options: RequestOptions = {}): Promise<Run> {
+    return this.request<Run>('POST', '/images/expand', {
+      body: input,
+      idempotencyKey: keyUnlessInHeaders(options),
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /** Price {@link createCharacterSheet}. Free. */
+  estimateCharacterSheet(input: CreateCharacterSheetRequest, signal?: AbortSignal): Promise<ToolCostEstimate> {
+    return this.request<ToolCostEstimate>('POST', '/images/character-sheets/estimate-cost', { body: input, signal });
+  }
+
+  /**
+   * Draw one character sheet (close-up, rear and front views on grey,
+   * 1536x1024) of any character, from up to 8 reference `image_urls` and/or a
+   * `description` — at least one of the two. **Billable**; scope
+   * `images:write`. Returns a standard image run.
+   */
+  createCharacterSheet(input: CreateCharacterSheetRequest, options: RequestOptions = {}): Promise<Run> {
+    return this.request<Run>('POST', '/images/character-sheets', {
+      body: input,
+      idempotencyKey: keyUnlessInHeaders(options),
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /** Price {@link createCameraAngles}: one image edit per angle. Free. */
+  estimateCameraAngles(input: CreateCameraAnglesRequest, signal?: AbortSignal): Promise<ToolCostEstimate> {
+    return this.request<ToolCostEstimate>('POST', '/images/camera-angles/estimate-cost', { body: input, signal });
+  }
+
+  /**
+   * The same scene from other camera positions: 1–8 `angles` in plain words,
+   * or `count` of the standard ones (4 by default). **Billable** per angle;
+   * scope `images:write`. Returns a BATCH (one image run per angle, in the
+   * order of `angles`): follow it with {@link waitForBatch} and
+   * {@link listBatchItems}.
+   */
+  createCameraAngles(input: CreateCameraAnglesRequest, options: RequestOptions = {}): Promise<CameraAnglesBatch> {
+    return this.request<CameraAnglesBatch>('POST', '/images/camera-angles', {
+      body: input,
+      idempotencyKey: keyUnlessInHeaders(options),
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /** Price {@link predictVirality} by `video_url` (measured) or `duration_seconds`, and `mode`. Free. */
+  estimateVirality(input: EstimateViralityRequest, signal?: AbortSignal): Promise<ToolCostEstimate> {
+    return this.request<ToolCostEstimate>('POST', '/videos/virality/estimate-cost', { body: input, signal });
+  }
+
+  /**
+   * Predict how likely a short video is to travel on a `platform`: a 0–100
+   * score, the hook, where viewers drop off and what to fix first.
+   * **Billable**; scope `videos:write`. Async: returns a Run (capability
+   * `video_analysis`); wait with {@link waitForRun}, then read `run.output`
+   * as a {@link ViralityOutput}.
+   */
+  predictVirality(input: PredictViralityRequest, options: RequestOptions = {}): Promise<Run> {
+    return this.request<Run>('POST', '/videos/virality', {
+      body: input,
+      idempotencyKey: keyUnlessInHeaders(options),
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /**
+   * The credit ledger, newest first: charges, refunds, purchases, grants,
+   * subscription credits and adjustments, each with the balance after it.
+   * `credits` is signed (negative = spent). Pass `next_cursor` back as
+   * `cursor` for the next page; `team_id` reads a workspace pool's ledger.
+   * Free; scope `credits:read`.
+   */
+  listTransactions(params: ListCreditTransactionsParams = {}, signal?: AbortSignal): Promise<CreditTransactionList> {
+    return this.request<CreditTransactionList>('GET', '/credits/transactions', {
+      query: { limit: params.limit, cursor: params.cursor, team_id: params.team_id },
+      signal
+    });
+  }
+
+  /** Send feedback, a bug report or a feature request to the Genfire team. Free; scope `account:read`. */
+  sendFeedback(input: SendFeedbackRequest, options: Omit<RequestOptions, 'idempotencyKey'> = {}): Promise<Feedback> {
+    return this.request<Feedback>('POST', '/feedback', { body: input, signal: options.signal, headers: options.headers });
+  }
+
+  /**
+   * Tell Genfire that something you needed was not possible (an agent's
+   * "no tool for this"). Free, no effect on the account; scope `account:read`.
+   */
+  reportCapabilityGap(input: ReportCapabilityGapRequest, options: Omit<RequestOptions, 'idempotencyKey'> = {}): Promise<CapabilityGapReceipt> {
+    return this.request<CapabilityGapReceipt>('POST', '/capability-gaps', { body: input, signal: options.signal, headers: options.headers });
+  }
+
+  /**
+   * Rename a project, set its creative `brief`, or move it under another
+   * project (`parent_id`; null for the top level). Scope `projects:write`.
+   */
+  updateProject(projectId: string, input: UpdateProjectRequest, options: Omit<RequestOptions, 'idempotencyKey'> = {}): Promise<Project> {
+    return this.request<Project>('PATCH', `/projects/${encodeURIComponent(projectId)}`, {
+      body: input,
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
+
+  /**
+   * Delete a project (its folders go with it) or a folder (its sub-folders
+   * move up one level). Media filed in it are never deleted. Scope `projects:write`.
+   */
+  deleteProject(projectId: string, options: Omit<RequestOptions, 'idempotencyKey'> = {}): Promise<DeletedProject> {
+    return this.request<DeletedProject>('DELETE', `/projects/${encodeURIComponent(projectId)}`, {
+      signal: options.signal,
+      headers: options.headers
+    });
+  }
 }
 
 /**
@@ -7671,5 +8094,271 @@ export interface ShopifyCampaign {
   plan_id: string | null;
 }
 
+// ── Voice cloning, image tools, virality, credit ledger, feedback, projects ──
+
+/** What a tool's `…/estimate-cost` returns: the credits, and a `quote_token` for the paired submit. */
+export interface ToolCostEstimate extends PriceQuote {
+  object: 'cost_estimate';
+  capability: string;
+}
+
+/** Body of {@link GenFireClient.createVoice} (and {@link GenFireClient.estimateVoice}). */
+export interface CreateVoiceRequest extends TeamBillable, Quotable {
+  /** The recording to clone: a clean 10–60 s sample of one speaker is best. An https URL or an upload `asset_url`. */
+  audio_url: string;
+  /** What to call the voice. Default "Voice YYYY-MM-DD"; cut to 100 characters. */
+  name?: string;
+  /** What the sample says, word for word (optional; helps the clone). Cut to 2,000 characters. */
+  reference_text?: string;
+  /**
+   * `true` once the user has said this is their own voice, or that they have
+   * the speaker's permission. {@link GenFireClient.createVoice} starts nothing
+   * without it; pricing does not need it.
+   */
+  rights_confirmed?: boolean;
+}
+
+/** A 200 answer that asks instead of acting: nothing was started or charged. */
+export interface ConfirmationRequired {
+  status: 'confirmation_required';
+  /** What needs confirming, e.g. `voice_rights`. */
+  reason: string;
+  /** The question to put to the user. */
+  ask_user: string;
+  next_step?: string;
+}
+
+/** `output` of a completed voice-cloning run. */
+export interface ClonedVoiceOutput {
+  /** `clone_…` — pass as `voice_id` to createSpeech or createVoiceConversion. */
+  voice_id: string;
+  name: string;
+  provider: 'cloned';
+  preview_url: string | null;
+  sample_seconds: number | null;
+  /** What the API adapted (a name cut, a default applied, …). */
+  notes: string[];
+}
+
+/** Where the original sits on an expanded canvas. */
+export type ExpandAnchor = 'center' | 'top' | 'bottom' | 'left' | 'right';
+
+/** Room to add per side: pixels when > 1, a fraction of that side when 0 < v <= 1. */
+export interface ExpandPadding {
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+}
+
+/** Body of {@link GenFireClient.expandImage} (and its estimate). */
+export interface ExpandImageRequest extends TeamBillable, Quotable {
+  /** The picture to expand. An https URL, an upload `asset_url` or a completed run id. */
+  image_url: string;
+  /** Target shape as `W:H`, e.g. `16:9`. */
+  aspect_ratio?: string;
+  padding?: ExpandPadding;
+  /** Default `center`. */
+  anchor?: ExpandAnchor | (string & {});
+  /** 1.05–3. Default 1.5 when neither `aspect_ratio` nor `padding` is given. */
+  zoom_out?: number;
+  /** What the new surroundings should show (optional). */
+  prompt?: string;
+}
+
+/** `output` of a completed expand run. */
+export interface ExpandImageOutput {
+  images: Array<{ url: string; width: number; height: number }>;
+  image_url: string;
+  canvas: { width: number; height: number };
+  /** Where the original picture sits on the new canvas. */
+  original: { x: number; y: number; width: number; height: number };
+  notes: string[];
+}
+
+/** Body of {@link GenFireClient.createCharacterSheet}: reference images and/or a description (at least one). */
+export interface CreateCharacterSheetRequest extends TeamBillable, ProjectFileable, Quotable {
+  /** Up to 8 reference images of the character. */
+  image_urls?: string[];
+  /** One reference image (same as a one-item `image_urls`). */
+  image_url?: string;
+  /** Who the character is and how they look; up to 2,000 characters. */
+  description?: string;
+  /** Anything else the sheet must get right; up to 600 characters. */
+  notes?: string;
+  /** Default `medium`. */
+  quality?: 'low' | 'medium' | 'high' | (string & {});
+}
+
+/** Body of {@link GenFireClient.createCameraAngles} (and its estimate). */
+export interface CreateCameraAnglesRequest extends TeamBillable, Quotable {
+  /** The scene to re-shoot. An https URL, an upload `asset_url` or a completed run id. */
+  image_url: string;
+  /** 1–8 camera positions in plain words, e.g. "low angle from the left". Default: 4 standard angles. */
+  angles?: string[];
+  /** How many standard angles (1–8) when `angles` is omitted. */
+  count?: number;
+}
+
+/** What {@link GenFireClient.createCameraAngles} returns: the batch (one image run per angle) and the angles, in item order. */
+export interface CameraAnglesBatch extends BatchWithItems {
+  angles: string[];
+}
+
+export type ViralityPlatform = 'tiktok' | 'reels' | 'shorts' | 'youtube' | 'general';
+export type ViralityLevel = 'low' | 'medium' | 'high';
+
+/** Body of {@link GenFireClient.predictVirality}. Give the video as `video_url` (or `youtube_url`). */
+export interface PredictViralityRequest extends TeamBillable, Quotable {
+  /** The video: an https URL, an upload `asset_url` or a completed run id. */
+  video_url?: string;
+  /** A YouTube link (alias of `video_url`). */
+  youtube_url?: string;
+  /** Default `general`. */
+  platform?: ViralityPlatform | (string & {});
+  /** What the video is for, e.g. "drive app installs". */
+  goal?: string;
+  /** `glance` (default, quick) or `deep`. */
+  mode?: 'glance' | 'deep' | (string & {});
+}
+
+/** Body of {@link GenFireClient.estimateVirality}: the video (measured) or its length, and the mode. */
+export interface EstimateViralityRequest {
+  video_url?: string;
+  youtube_url?: string;
+  duration_seconds?: number;
+  mode?: 'glance' | 'deep' | (string & {});
+}
+
+/** `output` of a completed virality run. */
+export interface ViralityOutput {
+  /** 0–100. */
+  score: number;
+  verdict: ViralityLevel;
+  hook: {
+    /** 0–10. */
+    strength: number;
+    read: string;
+    spoken?: string | null;
+    on_screen_text?: string | null;
+    fix: string;
+  };
+  retention_risks: Array<{ at_seconds: number; risk: string; severity: ViralityLevel; fix: string }>;
+  strengths: string[];
+  suggestions: string[];
+  /** Each 0–10. */
+  rubric: { hook: number; payoff: number; standalone: number; novelty: number; energy: number };
+  platform: string;
+  duration_seconds: number | null;
+  notes?: string[];
+}
+
+export type CreditTransactionType = 'charge' | 'refund' | 'purchase' | 'grant' | 'subscription' | 'adjustment';
+
+/** One ledger row. */
+export interface CreditTransaction {
+  id: string;
+  created_at: string;
+  type: CreditTransactionType | (string & {});
+  /** Signed: negative = spent. */
+  credits: number;
+  balance_after: number | null;
+  description: string;
+  run_id: string | null;
+  operation: string | null;
+}
+
+export interface ListCreditTransactionsParams {
+  /** 1–100, default 20. */
+  limit?: number;
+  /** A previous page's `next_cursor`. */
+  cursor?: string;
+  /** A workspace (team) pool's ledger instead of your own. */
+  team_id?: string;
+}
+
+export interface CreditTransactionList {
+  object: 'list';
+  data: CreditTransaction[];
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
+export type FeedbackCategory = 'bug' | 'feature' | 'billing' | 'general';
+
+export interface SendFeedbackRequest {
+  /** Up to 10,000 characters. */
+  message: string;
+  /** Default `general`. */
+  category?: FeedbackCategory | (string & {});
+  /** Up to 200 characters; taken from the message when omitted. */
+  subject?: string;
+  /** The run this is about, if any. */
+  run_id?: string;
+  /** Where it was sent from, e.g. your app's name. */
+  source?: string;
+}
+
+export interface Feedback {
+  id: string;
+  object: 'feedback';
+  status: 'open' | (string & {});
+  created_at: string;
+}
+
+export interface ReportCapabilityGapRequest {
+  /** What was needed and not possible; up to 2,048 characters. */
+  context: string;
+  /** The tool or call that fell short, if any. */
+  tool?: string;
+}
+
+export interface CapabilityGapReceipt {
+  recorded: true;
+}
+
+/** A project (filing folder) as the /v1/projects routes return it. */
+export interface Project {
+  id: string;
+  object: 'project';
+  name: string;
+  description: string | null;
+  /** The project's creative brief. */
+  brief: string | null;
+  /** Set on a folder: the project (or folder) it sits in. */
+  parent_id: string | null;
+  is_folder: boolean;
+  cover_url: string | null;
+  team_id: string | null;
+  /** Your role on it: `owner` when you created it. */
+  role: string | null;
+  item_count: number;
+  items?: Array<{
+    asset_id: string;
+    asset_type: 'video' | 'image' | 'audio' | 'element';
+    title: string;
+    url: string | null;
+    thumbnail_url: string | null;
+    added_at: string | null;
+  }>;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/** Body of {@link GenFireClient.updateProject}: at least one field. */
+export interface UpdateProjectRequest {
+  name?: string;
+  brief?: string;
+  /** Move it under this project; null (or empty) for the top level. */
+  parent_id?: string | null;
+}
+
+export interface DeletedProject {
+  id: string;
+  object: 'project';
+  deleted: true;
+}
+
 export * from './webhooks.js';
 export * from './clips.js';
+export * from './employees.js';
