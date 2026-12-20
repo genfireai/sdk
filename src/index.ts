@@ -2765,8 +2765,161 @@ export type DramaQuality = '480p' | '720p' | '1080p' | '4k';
  * 1080p / 4K finals; 5–15 s clips. `fast`: cheaper, 480p or 720p, no finals.
  */
 export type DramaEngine = 'prime' | 'pro' | 'fast';
-/** `series` (the default): episodes follow the script's breaks. `film`: the whole script as ONE continuous film, never split (up to 240 s), for drama ads. */
-export type DramaFormat = 'series' | 'film';
+/**
+ * An anime drama's engines: the Drama three plus `kling` (3–45 s clips; a
+ * 480p draft finished at 1080p by a `final` job), `seedance26` (720p, 1080p
+ * or 4K), `seedance26_flash` (720p or 1080p) and `muse` (720p, up to 20
+ * reference pictures). {@link GenFireClient.listDramaEngines} lists the ones
+ * the account can use; one it cannot use yet is ignored.
+ */
+export type AnimeEngine = DramaEngine | 'kling' | 'seedance26' | 'seedance26_flash' | 'muse';
+/** What one anime engine can do (`GET /v1/dramas/engines`). */
+export interface DramaEngineInfo {
+  object: 'drama_engine';
+  id: AnimeEngine;
+  label: string;
+  hint: string;
+  /** The model it renders with. */
+  model_id: string;
+  duration_seconds: { min: number; max: number };
+  /** Lowest first. */
+  resolutions: string[];
+  /** Pictures of your own one clip can carry. */
+  max_references: number;
+  start_frame: boolean;
+  end_frame: boolean;
+  /** `native`: sent as frames; `reference`: sent as reference pictures with their role in the prompt. */
+  frame_input: 'native' | 'reference';
+  draft_to_final: boolean;
+  draft_quality: string | null;
+  finals: string[];
+  /** A draft is finished later by a `final` job. */
+  final_by_hand: boolean;
+  /** How long a draft can still be finished, in minutes (null: no limit). */
+  final_window_minutes: number | null;
+  references: { images: number; audio: number; native: boolean };
+}
+/** One picture of your own on an anime drama: the opening frame, the closing frame, or a look to follow. */
+export interface DramaReference {
+  role: 'start' | 'end' | 'reference';
+  /** https */
+  url: string;
+}
+/** Anime: a character's traits, written into their description (a word or two each). */
+export interface DramaCastTraits {
+  gender?: 'female' | 'male';
+  age?: number;
+  body_type?: string;
+  face_shape?: string;
+  eye_shape?: string;
+  /** With `eye_color_left`: the right eye. */
+  eye_color?: string;
+  eye_color_left?: string;
+  skin_tone?: string;
+  facial_hair?: string;
+  hair_length?: string;
+  hair_color?: string;
+  hair_tips?: string;
+}
+/** One character, place or prop of your anime dramas (`GET /v1/dramas/elements`). */
+export interface DramaElement {
+  object: 'drama_element';
+  drama_id: string;
+  drama_title: string;
+  cast_id: string;
+  kind: 'character' | 'location' | 'prop';
+  name: string;
+  description: string;
+  thumb_url: string | null;
+  updated_at: string;
+}
+/** `series` (the default): episodes follow the script's breaks. `film`: the whole script as ONE continuous film, never split (up to 240 s), for drama ads. `scene` (anime only): exactly one continuous clip, up to 44 s. */
+export type DramaFormat = 'series' | 'film' | 'scene';
+/** `drama` (the default) or `anime` (Genime, the anime studio): an anime drama is drawn in an anime style with its own palette, tempo, genre and frame rate. */
+export type DramaStudio = 'drama' | 'anime';
+/** Anime: how long shots run. `one_take` is one continuous shot; slow ≈ 5 s, steady ≈ 3 s, fast ≈ 2 s, rapid ≈ 1 s a shot. */
+export type AnimeTempo = 'auto' | 'one_take' | 'slow' | 'steady' | 'fast' | 'rapid';
+/** Anime: the beat and staging grammar. */
+export type AnimeGenre = 'auto' | 'fight' | 'thriller' | 'family' | 'romance' | 'comedy' | 'horror';
+/** Anime: drawings a second, held inside a 24 fps film (12 = "on twos", 8 = "on threes"). */
+export type AnimeFps = 24 | 16 | 12 | 8;
+
+/** An anime drama's settings ({@link GenFireClient.listAnimeCatalogs} lists the ids). Unknown values keep the default. */
+export interface AnimeSettingsInput {
+  /** An anime style id or label. */
+  style?: string;
+  /** A palette id, or `null` for none. */
+  palette?: string | null;
+  tempo?: AnimeTempo;
+  genre?: AnimeGenre;
+  fps?: AnimeFps;
+  /** A language code or `auto`. */
+  language?: string;
+}
+
+export interface AnimeSettings {
+  style: string;
+  palette: string | null;
+  tempo: AnimeTempo;
+  genre: AnimeGenre;
+  fps: AnimeFps;
+  language: string;
+}
+
+/** One cast member a drama starts with: the story uses this exact name instead of inventing a new one. */
+export interface DramaCastSeedInput {
+  /** `character` (default), `location` or `prop`. */
+  kind?: 'character' | 'location' | 'prop';
+  name: string;
+  /** What they look like: physical and specific. */
+  description?: string;
+  personality?: string;
+  /** More looks: a sentence, or outfits (states of a place or prop) by name. */
+  looks?: string | Array<{ name: string; description?: string }>;
+  role?: string;
+  aliases?: string[];
+  /** A character's age; none = treated as possibly under 18. */
+  age?: number;
+  /** Anime: traits written into the description. */
+  traits?: DramaCastTraits;
+  /** Anime: a style for this item's pictures only. */
+  style?: string;
+}
+
+/** Anime: a character, place or prop copied (with its pictures) from another of your anime dramas. */
+export interface DramaCastCopyInput {
+  from_drama_id: string;
+  cast_id: string;
+}
+
+/** A character, location or prop added to an existing drama (draw it with a `faces` or `cast` job). */
+export interface DramaAddCastInput {
+  kind?: 'character' | 'location' | 'prop';
+  name: string;
+  description?: string;
+  role?: string;
+  /** Anime: traits written into the description. */
+  traits?: DramaCastTraits;
+  /** Anime: a style for this item's pictures only. */
+  style?: string;
+}
+
+/** The anime studio's catalogs (`GET /v1/dramas/looks?studio=anime`). */
+export interface AnimeCatalogs {
+  object: 'list';
+  studio: 'anime';
+  /** The anime styles: each id is a `style`. */
+  data: Array<{ object: 'anime_style'; id: string; label: string; blurb: string; medium: 'cel' | 'painted' | 'graphic' | 'dimensional'; tint: string; preview_url: string | null }>;
+  palettes: Array<{ object: 'anime_palette'; id: string; label: string; blurb: string; hexes: string[]; preview_url: string | null }>;
+  tempos: Array<{ id: AnimeTempo; label: string; hint: string; shot_seconds: number | null }>;
+  genres: Array<{ id: AnimeGenre; label: string; hint: string }>;
+  fps: Array<{ fps: AnimeFps; label: string; hint: string }>;
+  formats: Array<{ id: DramaFormat; label: string; hint: string }>;
+  scene_lengths: number[];
+  /** The engines this account can use, with what each can do. */
+  engines: DramaEngineInfo[];
+  defaults: AnimeSettings;
+}
 export type DramaGlam = 'natural' | 'polished' | 'glam';
 /** When a clip is refused by a content check: restage it, try once more, or leave it out. */
 export type DramaBlockedRule = 'rewrite' | 'retry' | 'skip';
@@ -2837,7 +2990,8 @@ export interface DramaSettingsInput extends DramaAdInput {
   style?: DramaStyleId | (string & {});
   custom_style?: string | null;
   aspect_ratio?: DramaAspectRatio;
-  engine?: DramaEngine;
+  /** Anime dramas may also use the anime engines. */
+  engine?: AnimeEngine;
   quality?: DramaQuality;
   glam?: DramaGlam;
   blocked_rule?: DramaBlockedRule;
@@ -2849,6 +3003,10 @@ export interface DramaSettingsInput extends DramaAdInput {
   continuity?: boolean;
   auto_faces?: boolean;
   edit?: DramaEditOptions;
+  /** Anime dramas only: style, palette, tempo, genre, frame rate. */
+  anime?: AnimeSettingsInput;
+  /** Anime dramas only: your own pictures by role (up to 10; `[]` clears them). */
+  references?: DramaReference[];
 }
 
 export interface DramaSettings {
@@ -2869,6 +3027,10 @@ export interface DramaSettings {
   format: DramaFormat;
   product: DramaProduct | null;
   template_id: string | null;
+  /** Present on an anime drama. */
+  anime?: AnimeSettings;
+  /** Present on an anime drama. */
+  references?: DramaReference[];
 }
 
 /** One source: `script` (text), `script_url` (a PDF, DOCX, FDX, TXT, MD or Fountain file), `idea`, or `template_id` (an idea alongside a template adds a twist). */
@@ -2880,11 +3042,20 @@ export interface CreateDramaRequest extends DramaAdInput {
   title?: string;
   style?: DramaSettingsInput['style'];
   aspect_ratio?: DramaAspectRatio;
-  engine?: DramaEngine;
+  /** Anime dramas may also use the anime engines. */
+  engine?: AnimeEngine;
   quality?: DramaQuality;
   language?: string;
   episode_count?: number | 'auto';
   episode_seconds?: number;
+  /** `anime` starts an anime drama (`style` is then an anime style). */
+  studio?: DramaStudio;
+  /** Anime dramas: style, palette, tempo, genre, frame rate. */
+  anime?: AnimeSettingsInput;
+  /** Anime dramas: your own pictures by role (up to 10, https). */
+  references?: DramaReference[];
+  /** The cast to start with: written in under these exact names. Anime: also copies from your other anime dramas. */
+  cast?: Array<DramaCastSeedInput | DramaCastCopyInput>;
   /** Any other setting (glam, blocked_rule, voice_lock, …). */
   settings?: DramaSettingsInput;
 }
@@ -2893,11 +3064,12 @@ export type DramaJob =
   | { kind: 'faces'; cast_ids?: string[] }
   | { kind: 'cast'; cast_ids?: string[]; look_ids?: string[]; redo?: boolean }
   | { kind: 'plan'; episode_ids?: DramaEpisodeRef[]; redo?: boolean }
-  | { kind: 'clips'; episode_id: DramaEpisodeRef; clip_ids?: string[]; redo?: boolean; quality?: DramaQuality }
+  /** `takes` (anime): 2–4 takes of each clip in one run, each billed; pick one with `use_take`. */
+  | { kind: 'clips'; episode_id: DramaEpisodeRef; clip_ids?: string[]; redo?: boolean; quality?: DramaQuality; takes?: number }
   | { kind: 'final'; episode_id: DramaEpisodeRef; clip_ids?: string[]; resolution?: '1080p' | '4k' }
   | { kind: 'edit'; episode_id: DramaEpisodeRef; options?: DramaEditOptions; instruction?: string }
   | { kind: 'revise'; target: { cast_id: string; look_id?: string } | { episode_id: DramaEpisodeRef; clip_id: string }; instruction: string }
-  | { kind: 'auto'; episode_ids?: DramaEpisodeRef[] }
+  | { kind: 'auto'; episode_ids?: DramaEpisodeRef[]; takes?: number }
   /** Re-voice an episode's current film in another language: the same picture, new voices. Running it again re-voices only changed lines. */
   | { kind: 'dub'; episode_id: DramaEpisodeRef; language: DramaLanguageCode | (string & {}); subtitles?: boolean };
 
@@ -2917,8 +3089,8 @@ export interface DramaLineInput {
 
 /**
  * Free edits; the keys present are applied in this order: title, settings,
- * choose_face, cast, add_look, add_clip, clip, clear_clip, upload_take,
- * use_take, use_edit, remove_clip, remove_episode.
+ * choose_face, cast, add_cast, import_cast, add_look, add_episode, add_clip, clip,
+ * clear_clip, upload_take, use_take, use_edit, remove_clip, remove_episode.
  */
 export interface UpdateDramaRequest {
   title?: string;
@@ -2927,8 +3099,16 @@ export interface UpdateDramaRequest {
   cast?: {
     cast_id: string; name?: string; role?: string; tier?: 'lead' | 'supporting' | 'minor';
     description?: string; personality?: string; age?: number | null; optional?: boolean; voice_description?: string;
+    /** Anime: a style for this item's pictures only; `null` goes back to the drama's style. */
+    style?: string | null;
   };
+  /** Add a character, location or prop (or several). */
+  add_cast?: DramaAddCastInput | DramaAddCastInput[];
+  /** Anime: copy a character, place or prop (or several) with its pictures from another of your anime dramas. A name already in the cast gets a number. */
+  import_cast?: DramaCastCopyInput | DramaCastCopyInput[];
   add_look?: { cast_id: string; name: string; description: string; episode_indexes?: number[] };
+  /** `true`: write the next episode from the story so far (free; plan it with a `plan` job). */
+  add_episode?: boolean;
   clip?: {
     episode_id: DramaEpisodeRef; clip_id: string; title?: string; prompt?: string; direction?: string; seconds?: number;
     lines?: DramaLineInput[]; on_screen?: Array<{ kind?: string; text: string; cast_id?: string | null }>;
@@ -3044,6 +3224,7 @@ export interface DramaEpisodeSummary {
 export interface Drama {
   object: 'drama';
   id: string;
+  studio: DramaStudio;
   title: string;
   logline: string;
   status: DramaStatus;
@@ -3082,6 +3263,7 @@ export interface Drama {
 export interface DramaListItem {
   object: 'drama';
   id: string;
+  studio: DramaStudio;
   title: string;
   logline: string;
   status: DramaStatus;
@@ -3114,6 +3296,12 @@ export interface DramaClip {
     safety_look?: { ok: boolean; note: string | null };
     /** True for a video the user put in place of the shot. */
     uploaded?: boolean;
+    /** Kling drafts: the final can be ordered until this time. */
+    draft_expires_at?: string;
+    /** Kling: the reference-sheet opening cut off the paid seconds. */
+    opening_trim_seconds?: number;
+    purchased_seconds?: number | null;
+    seconds?: number;
   }>;
 }
 
@@ -3139,7 +3327,13 @@ export interface DramaEpisode {
 export interface DramaCostEstimate {
   object: 'drama_cost_estimate';
   job: DramaJob;
-  lines: Array<{ unit: 'face' | 'sheet' | 'world' | 'poster' | 'voice' | 'clip' | 'final' | 'music' | 'sound' | 'dub'; label: string; count: number; seconds: number; total: number }>;
+  lines: Array<{
+    unit: 'face' | 'sheet' | 'world' | 'poster' | 'voice' | 'clip' | 'final' | 'music' | 'sound' | 'dub'; label: string; count: number; seconds: number; total: number;
+    /** Anime: takes of each clip (`count` and `seconds` already include them). */
+    takes?: number;
+    /** Kling: the seconds kept once each reference-sheet opening is cut off (`seconds` is what is rendered and billed). */
+    finished_seconds?: number;
+  }>;
   total: number;
   /** True when part of the price is a forecast (episodes not planned yet). */
   estimated: boolean;
@@ -6465,9 +6659,9 @@ export class GenFireClient {
     });
   }
 
-  /** Your dramas, newest first. `q` filters by title. */
-  listDramas(params: { q?: string } = {}, signal?: AbortSignal): Promise<ListResponse<DramaListItem>> {
-    return this.request<ListResponse<DramaListItem>>('GET', '/dramas', { query: { q: params.q }, signal });
+  /** Your dramas, newest first. `q` filters by title, `studio` by studio. */
+  listDramas(params: { q?: string; studio?: DramaStudio } = {}, signal?: AbortSignal): Promise<ListResponse<DramaListItem>> {
+    return this.request<ListResponse<DramaListItem>>('GET', '/dramas', { query: { q: params.q, studio: params.studio }, signal });
   }
 
   /** One drama, compactly: status, analysis, settings, job, cast, episodes and `next_steps`. */
@@ -6541,6 +6735,16 @@ export class GenFireClient {
     return this.updateDrama(dramaId, { remove_clip: { episode_id: episode, clip_id: clip } }, signal);
   }
 
+  /** Write the next episode from the story so far, with the same cast (free; plan it with a `plan` job). */
+  addDramaEpisode(dramaId: string, signal?: AbortSignal): Promise<Drama> {
+    return this.updateDrama(dramaId, { add_episode: true }, signal);
+  }
+
+  /** Add a character, location or prop to the cast (free; draw it with a `faces` or `cast` job). */
+  addDramaCast(dramaId: string, input: DramaAddCastInput | DramaAddCastInput[], signal?: AbortSignal): Promise<Drama> {
+    return this.updateDrama(dramaId, { add_cast: input }, signal);
+  }
+
   /** Delete an episode. Cannot be undone. */
   removeDramaEpisode(dramaId: string, episode: DramaEpisodeRef, signal?: AbortSignal): Promise<Drama> {
     return this.updateDrama(dramaId, { remove_episode: { episode_id: episode } }, signal);
@@ -6559,6 +6763,21 @@ export class GenFireClient {
   /** The looks a drama can be made in (free); pass one's id as `style`. */
   listDramaLooks(signal?: AbortSignal): Promise<ListResponse<DramaLook>> {
     return this.request<ListResponse<DramaLook>>('GET', '/dramas/looks', { signal });
+  }
+
+  /** The anime studio's catalogs (free): styles, palettes, tempos, genres, frame rates, formats and engines for an anime drama. */
+  listAnimeCatalogs(signal?: AbortSignal): Promise<AnimeCatalogs> {
+    return this.request<AnimeCatalogs>('GET', '/dramas/looks', { query: { studio: 'anime' }, signal });
+  }
+
+  /** The anime engines this account can use, with what each can do (free). */
+  listDramaEngines(signal?: AbortSignal): Promise<ListResponse<DramaEngineInfo>> {
+    return this.request<ListResponse<DramaEngineInfo>>('GET', '/dramas/engines', { signal });
+  }
+
+  /** The characters, places and props of your anime dramas, to reuse in another one (free). */
+  listDramaElements(params: { kind?: 'character' | 'location' | 'prop'; q?: string } = {}, signal?: AbortSignal): Promise<ListResponse<DramaElement>> {
+    return this.request<ListResponse<DramaElement>>('GET', '/dramas/elements', { query: { kind: params.kind, q: params.q }, signal });
   }
 
   /** Stop the running job between units: work already sent finishes and is billed. */
