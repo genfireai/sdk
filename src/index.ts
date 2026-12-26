@@ -2824,6 +2824,13 @@ export interface DramaCastTraits {
 /** One character, place or prop of your anime dramas (`GET /v1/dramas/elements`). */
 export interface DramaElement {
   object: 'drama_element';
+  /** `cast`: an item of one of your anime dramas. `library`: an element of your Elements library (`drama_id` and `cast_id` are then empty). */
+  source?: 'cast' | 'library';
+  /** A library element's id: bring it in with `import_cast: { element_id }`. */
+  element_id?: string;
+  handle?: string;
+  /** A library element filed in the Video Studio project the drama is linked to. */
+  in_linked_project?: boolean;
   drama_id: string;
   drama_title: string;
   cast_id: string;
@@ -2892,6 +2899,11 @@ export interface DramaCastCopyInput {
   cast_id: string;
 }
 
+/** Anime: an element of your Elements library brought into the cast; its picture becomes the item's art. */
+export interface DramaCastElementInput {
+  element_id: string;
+}
+
 /** A character, location or prop added to an existing drama (draw it with a `faces` or `cast` job). */
 export interface DramaAddCastInput {
   kind?: 'character' | 'location' | 'prop';
@@ -2916,6 +2928,12 @@ export interface AnimeCatalogs {
   fps: Array<{ fps: AnimeFps; label: string; hint: string }>;
   formats: Array<{ id: DramaFormat; label: string; hint: string }>;
   scene_lengths: number[];
+  /** Lengths in seconds to offer for a `film`, and for one episode of a `series`. */
+  film_lengths: number[];
+  episode_lengths: number[];
+  /** Episode counts to offer for a `series` (`auto` follows the script's breaks). */
+  episode_counts: Array<number | 'auto'>;
+  limits: { max_film_seconds: number; max_episode_seconds: number; max_episodes: number; max_clips_per_episode: number };
   /** The engines this account can use, with what each can do. */
   engines: DramaEngineInfo[];
   defaults: AnimeSettings;
@@ -3055,7 +3073,9 @@ export interface CreateDramaRequest extends DramaAdInput {
   /** Anime dramas: your own pictures by role (up to 10, https). */
   references?: DramaReference[];
   /** The cast to start with: written in under these exact names. Anime: also copies from your other anime dramas. */
-  cast?: Array<DramaCastSeedInput | DramaCastCopyInput>;
+  cast?: Array<DramaCastSeedInput | DramaCastCopyInput | DramaCastElementInput>;
+  /** One of your Video Studio projects to file the drama's clips and films into (an id you cannot file into is ignored). */
+  project_id?: string;
   /** Any other setting (glam, blocked_rule, voice_lock, …). */
   settings?: DramaSettingsInput;
 }
@@ -3089,12 +3109,19 @@ export interface DramaLineInput {
 
 /**
  * Free edits; the keys present are applied in this order: title, settings,
- * choose_face, cast, add_cast, import_cast, add_look, add_episode, add_clip, clip,
- * clear_clip, upload_take, use_take, use_edit, remove_clip, remove_episode.
+ * project_id, choose_face, cast, add_cast, import_cast, add_look, add_episode, add_clip,
+ * add_scene, clip, clear_clip, upload_take, use_take, use_edit, remove_clip,
+ * remove_episode, publication.
  */
 export interface UpdateDramaRequest {
   title?: string;
   settings?: DramaSettingsInput;
+  /** Link the drama to one of your Video Studio projects (its clips and films are filed there); `null` clears the link. */
+  project_id?: string | null;
+  /** Grow the drama by one scene (free): see {@link GenFireClient.addDramaScene}. */
+  add_scene?: DramaAddSceneInput;
+  /** Publication settings, saved without publishing: see {@link GenFireClient.updateDramaPublication}. */
+  publication?: DramaPublicationSettingsInput;
   choose_face?: { cast_id: string; version_id: string };
   cast?: {
     cast_id: string; name?: string; role?: string; tier?: 'lead' | 'supporting' | 'minor';
@@ -3105,7 +3132,7 @@ export interface UpdateDramaRequest {
   /** Add a character, location or prop (or several). */
   add_cast?: DramaAddCastInput | DramaAddCastInput[];
   /** Anime: copy a character, place or prop (or several) with its pictures from another of your anime dramas. A name already in the cast gets a number. */
-  import_cast?: DramaCastCopyInput | DramaCastCopyInput[];
+  import_cast?: DramaCastCopyInput | DramaCastElementInput | Array<DramaCastCopyInput | DramaCastElementInput>;
   add_look?: { cast_id: string; name: string; description: string; episode_indexes?: number[] };
   /** `true`: write the next episode from the story so far (free; plan it with a `plan` job). */
   add_episode?: boolean;
@@ -3126,6 +3153,167 @@ export interface UpdateDramaRequest {
   remove_clip?: { episode_id: DramaEpisodeRef; clip_id: DramaClipRef };
   /** Delete an episode. Cannot be undone. */
   remove_episode?: { episode_id: DramaEpisodeRef } | DramaEpisodeRef;
+}
+
+/** One more scene: a clip that continues the one before it. */
+export interface DramaAddSceneInput {
+  prompt: string;
+  seconds?: number;
+  /** The clip it follows; none = at the end. */
+  after_clip_id?: DramaClipRef;
+  /** The episode (or film part) it goes into; none = the last one. */
+  episode_id?: DramaEpisodeRef;
+  cast_ids?: string[];
+  location_id?: string | null;
+  title?: string;
+  /** `false`: a cut. Default: it continues the clip before it when it stays in the same place. */
+  continues?: boolean;
+}
+
+/** A drama after {@link GenFireClient.addDramaScene}: `added` names what to shoot. */
+export interface DramaSceneAdded extends Drama {
+  added: { episode_id: string; clip_id: string; new_episode: boolean; became_film: boolean };
+}
+
+// ── Publishing a drama ──────────────────────────────────────────────────────
+
+export type DramaPublicationType = 'film' | 'series' | 'carousel';
+/** `null`: not published. `pending`: the review is running. `awaiting_confirm`: the review flagged media. */
+export type DramaPublicationState = 'pending' | 'awaiting_confirm' | 'published' | null;
+export type DramaReaction = 'like' | 'dislike' | null;
+export type DramaCommentSort = 'top' | 'newest';
+export type DramaRelatedFilter = 'all' | 'most_liked' | 'most_viewed' | 'from_author';
+
+interface DramaMediaDisplay { width?: number; height?: number; name?: string; object_fit?: 'cover' | 'contain' }
+/**
+ * One of the drama's own ready pictures or videos. The short form maps
+ * `job` to a take id, `video` to an episode or edit id, and `media` to a
+ * picture version id, a cast id or `poster`.
+ */
+export type DramaMediaRef = DramaMediaDisplay & (
+  | { kind: 'poster' }
+  | { kind: 'take'; episode_id: string; clip_id: string; take_id: string }
+  | { kind: 'film'; episode_id: string; edit_id?: string | null }
+  | { kind: 'cast'; cast_id: string; look_id?: string | null; face?: boolean }
+  | { type: 'job' | 'video' | 'media'; id: string }
+);
+
+export interface DramaPublicationSettings {
+  /** The public title. Not the drama's own title: renaming the drama never changes it. */
+  name: string | null;
+  /** The link name. Kept unless you send a new one. */
+  slug: string | null;
+  description: string | null;
+  social_post_url: string | null;
+  cover: DramaMediaRef | null;
+  gallery_media: DramaMediaRef[];
+  /** Co-authors: only members of the drama's team are kept. */
+  author_user_ids: string[];
+  tags: string[];
+  show_prompts: boolean;
+  /** Show the plan (cast, scenes, clips) and let others copy it; `false` shows the films only. */
+  show_canvas: boolean;
+  /** List it in Explore; `false` keeps the public link working. */
+  is_discoverable: boolean;
+  type: DramaPublicationType;
+  is_ongoing: boolean;
+}
+/** A partial update: a key left out is unchanged, `null` clears it. */
+export type DramaPublicationSettingsInput = { [K in keyof DramaPublicationSettings]?: DramaPublicationSettings[K] | null };
+
+export interface DramaPublicationMedia {
+  key: string;
+  ref: DramaMediaRef;
+  type: 'image' | 'video';
+  url: string;
+  thumbnail_url: string | null;
+  label: string;
+}
+export interface DramaFlaggedItem extends DramaPublicationMedia { reason: string }
+
+export interface DramaPublication {
+  object: 'drama_publication';
+  project_id: string;
+  publication_id: string | null;
+  state: DramaPublicationState;
+  /** The snapshot the public page shows: a public page never shows the working drama. */
+  snapshot_id: string | null;
+  settings: DramaPublicationSettings;
+  public_url: string | null;
+  has_changes_since_publish: boolean;
+  /** The open review: confirm it (publish with `flagged` hidden) or cancel it. */
+  review: { id: string; status: 'pending' | 'awaiting_confirm'; created_at: string; flagged: DramaFlaggedItem[] } | null;
+  /** What the public page shows now (the snapshot's values, not the settings'). */
+  visibility: { prompts_visible: boolean; canvas_visible: boolean; discoverable: boolean };
+  published_at: string | null;
+  snapshot_at: string | null;
+  cover_url: string | null;
+  gallery: DramaPublicationMedia[];
+  views: number;
+  likes: number;
+  comments: number;
+}
+
+export interface DramaPublicAuthor { name: string; handle: string | null; avatar_url: string | null }
+
+/** A published drama as anyone reads it: the frozen snapshot. */
+export interface DramaPublicPage {
+  object: 'drama_public_page';
+  publication: {
+    project_id: string; publication_id: string | null; snapshot_id: string | null; slug: string | null; public_url: string | null;
+    name: string; description: string | null; social_post_url: string | null; tags: string[]; type: DramaPublicationType; is_ongoing: boolean;
+    prompts_visible: boolean; canvas_visible: boolean; cover_url: string | null; gallery: DramaPublicationMedia[];
+    published_at: string | null; snapshot_at: string | null;
+  };
+  authors: DramaPublicAuthor[];
+  stats: {
+    studio: string; credits: number; generations: number;
+    models: Array<{ id: string; label: string; kind: 'video' | 'image'; count: number; percent: number }>;
+    episodes: number; clips: number; seconds: number;
+  };
+  brief: { title: string; logline: string; themes: string[]; parts: Array<{ index: number; title: string; synopsis: string }>; reading_seconds: number; image_count: number };
+  explore: DramaPublicationMedia[];
+  counts: { views: number; likes: number; comments: number };
+  viewer: { reaction: DramaReaction; following: boolean; is_owner: boolean };
+  /** The read-only drama behind the page. */
+  drama: Drama;
+  episodes: DramaEpisode[];
+}
+
+export interface DramaPublicationPreview {
+  object: 'drama_publication_preview';
+  publication: DramaPublication;
+  /** The page as it would publish now. */
+  preview: DramaPublicPage;
+  /** The page that is up; `null` when not published. */
+  snapshot: DramaPublicPage | null;
+}
+
+export interface DramaComment {
+  object: 'drama_comment';
+  id: string;
+  parent_id: string | null;
+  author: DramaPublicAuthor;
+  text: string;
+  created_at: string;
+  likes: number;
+  liked: boolean;
+  can_delete: boolean;
+  replies?: DramaComment[];
+}
+export interface DramaCommentList extends ListResponse<DramaComment> { sort: DramaCommentSort; total: number }
+
+export interface DramaPublishedListItem {
+  object: 'drama_published';
+  id: string;
+  slug: string | null;
+  title: string;
+  thumbnail_url: string | null;
+  author: DramaPublicAuthor;
+  views: number;
+  likes: number;
+  published_at: string | null;
+  studio: DramaStudio;
 }
 
 export interface DramaAddClipInput {
@@ -3258,6 +3446,10 @@ export interface Drama {
   next_steps: DramaNextStep[];
   /** Set when runDramaJob replayed an earlier call with the same idempotency key. */
   replayed?: boolean;
+  /** The Video Studio project the drama files its clips and films into. */
+  project?: { id: string; name: string } | null;
+  /** How the drama is published (the owner's read). */
+  publication?: DramaPublication;
 }
 
 export interface DramaListItem {
@@ -3274,6 +3466,11 @@ export interface DramaListItem {
   cover_url: string | null;
   url: string;
   updated_at: string;
+  format?: DramaFormat | null;
+  clip_count?: number | null;
+  project_id?: string | null;
+  slug?: string | null;
+  publication_state?: DramaPublicationState;
 }
 
 export interface DramaClip {
@@ -6750,6 +6947,116 @@ export class GenFireClient {
     return this.updateDrama(dramaId, { remove_episode: { episode_id: episode } }, signal);
   }
 
+  /**
+   * Grow a drama by one scene (free): a new clip that continues the one before
+   * it. A one-clip `scene` becomes a `film`; a full part starts the next one.
+   * Shoot it with a `clips` job on `added.episode_id` / `added.clip_id`.
+   */
+  addDramaScene(dramaId: string, input: DramaAddSceneInput, signal?: AbortSignal): Promise<DramaSceneAdded> {
+    return this.request<DramaSceneAdded>('PATCH', `/dramas/${encodeURIComponent(dramaId)}`, { body: { add_scene: input }, signal });
+  }
+
+  /** Link a drama to one of your Video Studio projects (its clips and films are filed there); `null` clears the link. */
+  setDramaProject(dramaId: string, projectId: string | null, signal?: AbortSignal): Promise<Drama> {
+    return this.updateDrama(dramaId, { project_id: projectId }, signal);
+  }
+
+  /** Anime: bring an element of your Elements library into the cast, with its picture. */
+  importDramaElement(dramaId: string, elementId: string, signal?: AbortSignal): Promise<Drama> {
+    return this.updateDrama(dramaId, { import_cast: { element_id: elementId } }, signal);
+  }
+
+  /** How a drama is (or would be) published: settings, state, the snapshot the page shows, the open review. */
+  getDramaPublication(dramaId: string, signal?: AbortSignal): Promise<DramaPublication> {
+    return this.request<DramaPublication>('GET', `/dramas/${encodeURIComponent(dramaId)}/publication`, { signal });
+  }
+
+  /**
+   * Save publication settings without publishing (a key left out is unchanged,
+   * `null` clears it). On a published drama the public title, description,
+   * tags, cover and gallery change at once; `show_prompts` and `show_canvas`
+   * apply at the next publish.
+   */
+  updateDramaPublication(dramaId: string, settings: DramaPublicationSettingsInput, signal?: AbortSignal): Promise<DramaPublication> {
+    return this.request<DramaPublication>('PATCH', `/dramas/${encodeURIComponent(dramaId)}/publication`, { body: { settings }, signal });
+  }
+
+  /** Save the settings sent along and read the page as it would publish now, beside the page that is up. Nothing is made public. */
+  previewDramaPublication(dramaId: string, settings?: DramaPublicationSettingsInput, signal?: AbortSignal): Promise<DramaPublicationPreview> {
+    return this.request<DramaPublicationPreview>('POST', `/dramas/${encodeURIComponent(dramaId)}/publication/preview`, { body: settings ? { settings } : {}, signal });
+  }
+
+  /**
+   * Publish a drama as a public page (free): a review of its media, then a
+   * frozen snapshot (`state: 'published'`). When the review flags media the
+   * answer is `state: 'awaiting_confirm'` with `review.flagged`: call
+   * {@link confirmDramaReview} or {@link cancelDramaReview}. Changes made after
+   * publishing are not public until you publish again.
+   */
+  publishDrama(dramaId: string, settings?: DramaPublicationSettingsInput, signal?: AbortSignal): Promise<DramaPublication> {
+    return this.request<DramaPublication>('POST', `/dramas/${encodeURIComponent(dramaId)}/publish`, { body: settings ? { settings } : {}, signal });
+  }
+
+  /** Publish with the flagged items hidden from the public page (the drama keeps them). */
+  confirmDramaReview(dramaId: string, signal?: AbortSignal): Promise<DramaPublication> {
+    return this.request<DramaPublication>('POST', `/dramas/${encodeURIComponent(dramaId)}/publication/review/confirm`, { body: {}, signal });
+  }
+
+  /** Drop the open review: saved settings stay, and a page that is already up stays up. */
+  cancelDramaReview(dramaId: string, signal?: AbortSignal): Promise<DramaPublication> {
+    return this.request<DramaPublication>('POST', `/dramas/${encodeURIComponent(dramaId)}/publication/review/cancel`, { body: {}, signal });
+  }
+
+  /** Take the public page down. The drama, its settings and its link name are kept. */
+  unpublishDrama(dramaId: string, signal?: AbortSignal): Promise<DramaPublication> {
+    return this.request<DramaPublication>('POST', `/dramas/${encodeURIComponent(dramaId)}/unpublish`, { body: {}, signal });
+  }
+
+  /** A published drama as anyone reads it, by its slug (or id). Counts a view unless it is your own. */
+  getPublishedDrama(slug: string, signal?: AbortSignal): Promise<DramaPublicPage> {
+    return this.request<DramaPublicPage>('GET', `/dramas/published/${encodeURIComponent(slug)}`, { signal });
+  }
+
+  /** Other published dramas: newest (`all`), most liked, most viewed, or from the same author. */
+  listRelatedDramas(slug: string, params: { filter?: DramaRelatedFilter } = {}, signal?: AbortSignal): Promise<ListResponse<DramaPublishedListItem>> {
+    return this.request<ListResponse<DramaPublishedListItem>>('GET', `/dramas/published/${encodeURIComponent(slug)}/related`, { query: { filter: params.filter }, signal });
+  }
+
+  /** A published drama's comments, with their replies (one level). */
+  listDramaComments(slug: string, params: { sort?: DramaCommentSort } = {}, signal?: AbortSignal): Promise<DramaCommentList> {
+    return this.request<DramaCommentList>('GET', `/dramas/published/${encodeURIComponent(slug)}/comments`, { query: { sort: params.sort }, signal });
+  }
+
+  /** Comment on a published drama; `parent_id` makes it a reply. */
+  addDramaComment(slug: string, input: { text: string; parent_id?: string }, signal?: AbortSignal): Promise<DramaComment & { total: number }> {
+    return this.request<DramaComment & { total: number }>('POST', `/dramas/published/${encodeURIComponent(slug)}/comments`, { body: input, signal });
+  }
+
+  /** Delete your own comment, or any comment on your own drama. A comment goes with its replies. */
+  deleteDramaComment(slug: string, commentId: string, signal?: AbortSignal): Promise<{ deleted: number; total: number }> {
+    return this.request<{ deleted: number; total: number }>('DELETE', `/dramas/published/${encodeURIComponent(slug)}/comments/${encodeURIComponent(commentId)}`, { signal });
+  }
+
+  /** Like (`on: true`) or unlike a comment or reply; without `on` it toggles. */
+  likeDramaComment(slug: string, commentId: string, on?: boolean, signal?: AbortSignal): Promise<{ liked: boolean; likes: number }> {
+    return this.request<{ liked: boolean; likes: number }>('POST', `/dramas/published/${encodeURIComponent(slug)}/comments/${encodeURIComponent(commentId)}/like`, { body: on === undefined ? {} : { on }, signal });
+  }
+
+  /** Your reaction on a published drama: `like`, `dislike` or `null` (clear). The same reaction again clears it. */
+  reactToDrama(slug: string, reaction: DramaReaction, signal?: AbortSignal): Promise<{ reaction: DramaReaction; likes: number }> {
+    return this.request<{ reaction: DramaReaction; likes: number }>('POST', `/dramas/published/${encodeURIComponent(slug)}/reaction`, { body: { reaction }, signal });
+  }
+
+  /** Report a published drama to the moderators. */
+  reportDrama(slug: string, input: { reason?: string; details?: string } = {}, signal?: AbortSignal): Promise<{ reported: true }> {
+    return this.request<{ reported: true }>('POST', `/dramas/published/${encodeURIComponent(slug)}/report`, { body: input, signal });
+  }
+
+  /** Follow (or unfollow) the author of a published drama. */
+  followDramaAuthor(slug: string, on = true, signal?: AbortSignal): Promise<{ following: boolean; followers: number }> {
+    return this.request<{ following: boolean; followers: number }>('POST', `/dramas/published/${encodeURIComponent(slug)}/follow`, { body: { on }, signal });
+  }
+
   /** Ready stories a drama can start from (free); pass one's id as `template_id` to {@link createDrama}. */
   listDramaTemplates(params: { category?: DramaTemplateCategory | (string & {}) } = {}, signal?: AbortSignal): Promise<DramaTemplateList> {
     return this.request<DramaTemplateList>('GET', '/dramas/templates', { query: { category: params.category }, signal });
@@ -6776,8 +7083,11 @@ export class GenFireClient {
   }
 
   /** The characters, places and props of your anime dramas, to reuse in another one (free). */
-  listDramaElements(params: { kind?: 'character' | 'location' | 'prop'; q?: string } = {}, signal?: AbortSignal): Promise<ListResponse<DramaElement>> {
-    return this.request<ListResponse<DramaElement>>('GET', '/dramas/elements', { query: { kind: params.kind, q: params.q }, signal });
+  listDramaElements(
+    params: { kind?: 'character' | 'location' | 'prop'; q?: string; source?: 'cast' | 'library' | 'all'; drama_id?: string } = {},
+    signal?: AbortSignal,
+  ): Promise<ListResponse<DramaElement>> {
+    return this.request<ListResponse<DramaElement>>('GET', '/dramas/elements', { query: { kind: params.kind, q: params.q, source: params.source, drama_id: params.drama_id }, signal });
   }
 
   /** Stop the running job between units: work already sent finishes and is billed. */
